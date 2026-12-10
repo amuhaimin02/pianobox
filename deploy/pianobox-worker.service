@@ -1,0 +1,22 @@
+[Unit]
+Description=PianoBox shortcuts, activity tracking, sample and track imports, and gain suggestions
+
+[Service]
+User=pianobox-hub
+Group=pianobox
+Environment=PYTHONPATH=/opt/pianobox/current/hub
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/usr/bin/python3 -m runtime.worker
+Restart=on-failure
+RestartSec=2
+Nice=10
+IOSchedulingClass=idle
+UMask=0027
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/pianobox
+
+[Install]
+WantedBy=multi-user.target

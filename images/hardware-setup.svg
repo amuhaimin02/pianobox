@@ -1,0 +1,102 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="660" height="600" viewBox="0 0 660 600" role="img" aria-labelledby="title description">
+  <title id="title">Suggested PianoBox hardware setup</title>
+  <desc id="description">A USB MIDI cable connects a digital piano, keyboard, or MIDI controller to the computer running PianoBox. The stereo audio output feeds external speakers or studio monitors. A dashed Wi-Fi line shows a phone opening the Hub over the local network.</desc>
+
+  <defs>
+    <pattern id="white-keys" width="10" height="60" patternUnits="userSpaceOnUse" x="70" y="518">
+      <rect width="10" height="60" fill="#ffffff"/>
+      <path d="M10 0v60" stroke="#737373" stroke-width="1.6"/>
+    </pattern>
+    <pattern id="black-keys" width="70" height="60" patternUnits="userSpaceOnUse" x="90" y="518">
+      <path d="M10 0v34m10-34v34m20-34v34m10-34v34m10-34v34" stroke="#171717" stroke-width="6"/>
+    </pattern>
+  </defs>
+
+  <rect width="660" height="600" rx="20" fill="#ffffff"/>
+
+  <!-- Signal cables -->
+  <g fill="none" stroke-width="4" stroke-linecap="round" stroke-linejoin="round">
+    <path d="M119 182v22q0 10 10 10h402q10 0 10-10v-22M330 214v30" stroke="#171717"/>
+    <path d="M330 366v31q0 10 10 10h146q10 0 10 10v31" stroke="#171717"/>
+  </g>
+  <circle cx="330" cy="214" r="5" fill="#171717"/>
+
+  <!-- Hub access over the local network -->
+  <path d="M101 305h65" fill="none" stroke="#303030" stroke-width="2.5" stroke-dasharray="5 5" stroke-linecap="round"/>
+  <g stroke="#303030" stroke-width="2">
+    <rect x="27" y="248" width="74" height="114" rx="11" fill="#f3f3f3"/>
+    <rect x="34" y="263" width="60" height="85" rx="4" fill="#ffffff"/>
+    <path d="M57 255h14" stroke-linecap="round"/>
+  </g>
+
+  <!-- Left and right powered studio monitors -->
+  <g fill="#f3f3f3" stroke="#303030" stroke-width="2">
+    <rect x="68" y="36" width="102" height="139" rx="9"/>
+    <rect x="490" y="36" width="102" height="139" rx="9"/>
+  </g>
+  <g stroke="#303030" stroke-width="2">
+    <g fill="#ffffff">
+      <circle cx="119" cy="66" r="12"/>
+      <circle cx="541" cy="66" r="12"/>
+      <circle cx="119" cy="117" r="30"/>
+      <circle cx="541" cy="117" r="30"/>
+    </g>
+    <g fill="#d9d9d9">
+      <circle cx="119" cy="117" r="19"/>
+      <circle cx="541" cy="117" r="19"/>
+    </g>
+    <g fill="#ffffff">
+      <circle cx="119" cy="117" r="8"/>
+      <circle cx="541" cy="117" r="8"/>
+    </g>
+  </g>
+
+  <!-- Computer enclosure and connection points -->
+  <rect x="166" y="251" width="328" height="108" rx="12" fill="#f3f3f3" stroke="#303030" stroke-width="2"/>
+  <g fill="#ffffff" stroke-width="2">
+    <rect x="318" y="247" width="24" height="9" rx="3" stroke="#171717"/>
+    <rect x="318" y="354" width="24" height="9" rx="2" stroke="#171717"/>
+  </g>
+
+  <!-- Digital piano with 52 white keys and 36 black keys -->
+  <rect x="59" y="455" width="542" height="126" rx="9" fill="#f3f3f3" stroke="#303030" stroke-width="2"/>
+  <rect x="484" y="451" width="24" height="9" rx="2" fill="#ffffff" stroke="#171717" stroke-width="2"/>
+  <rect x="70" y="518" width="520" height="53" fill="url(#white-keys)"/>
+  <rect x="90" y="518" width="490" height="34" fill="url(#black-keys)"/>
+  <path d="M80 518v34" stroke="#171717" stroke-width="6"/>
+
+  <!-- Cable plugs -->
+  <g fill="#ffffff" stroke-width="2">
+    <g stroke="#171717">
+      <rect x="112" y="168" width="14" height="18" rx="3"/>
+      <rect x="534" y="168" width="14" height="18" rx="3"/>
+      <rect x="323" y="238" width="14" height="15" rx="3"/>
+    </g>
+    <g stroke="#171717">
+      <rect x="322" y="358" width="16" height="15" rx="3"/>
+      <rect x="488" y="442" width="16" height="15" rx="3"/>
+    </g>
+  </g>
+
+  <g font-family="system-ui, -apple-system, sans-serif" text-anchor="middle">
+    <g fill="#171717" font-size="24" font-weight="700">
+      <text x="330" y="92">External speaker /</text>
+      <text x="330" y="121">studio monitor</text>
+      <text x="330" y="287">PianoBox</text>
+      <text x="330" y="496">Digital piano / keyboard / MIDI controller</text>
+    </g>
+    <g fill="#404040" font-size="19">
+      <text x="64" y="387">Phone</text>
+      <text x="133" y="292">Wi-Fi</text>
+      <text x="119" y="163">L</text>
+      <text x="541" y="163">R</text>
+      <text x="330" y="313">Headless Linux computer</text>
+      <text x="330" y="337">Thin client, mini PC, or old laptop</text>
+    </g>
+    <g font-size="22" font-weight="650">
+      <text x="64" y="313" fill="#171717">Hub</text>
+      <text x="330" y="196" fill="#171717">Stereo audio out</text>
+      <text x="418" y="394" fill="#171717">USB MIDI</text>
+    </g>
+  </g>
+</svg>

@@ -1,0 +1,15 @@
+[Unit]
+Description=PianoBox Bluetooth adapter setup
+After=bluetooth.service
+Wants=bluetooth.service
+ConditionPathExists=/sys/class/bluetooth/hci0
+
+[Service]
+Type=oneshot
+# The adapter name and speaker class come from /etc/bluetooth/main.conf; see
+# deploy/bluetooth_config.py and deploy/bluetooth-pianobox.conf.
+ExecStart=/bin/sh -c 'for _ in $(seq 1 20); do timeout 5 bluetoothctl show >/dev/null 2>&1 && break; sleep 0.5; done; timeout 5 bluetoothctl power on >/dev/null 2>&1 || true; for _ in $(seq 1 20); do timeout 5 bluetoothctl show 2>/dev/null | grep -q "Powered: yes" && break; sleep 0.5; done; timeout 5 bluetoothctl discoverable off >/dev/null 2>&1 || true; timeout 5 bluetoothctl pairable off >/dev/null 2>&1 || true; timeout 5 bluetoothctl system-alias "PianoBox Audio" >/dev/null 2>&1 || true'
+RemainAfterExit=yes
+
+[Install]
+WantedBy=multi-user.target

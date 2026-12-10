@@ -1,0 +1,11 @@
+__pycache__/
+*.py[cod]
+.DS_Store
+/build/
+.idea/
+.venv/
+
+/hub/client/node_modules/
+/hub/client/dist/
+
+AGENTS.md

@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+    <meta name="color-scheme" content="dark light">
+    <meta name="theme-color" content="#110f0e">
+    <meta name="description" content="PianoBox live instrument hub">
+    <script>
+      (() => {
+        let saved = ''
+        try { saved = localStorage.getItem('pianobox.theme') || '' } catch {}
+        const theme = saved === 'light' || saved === 'dark'
+          ? saved : matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark'
+        document.documentElement.dataset.theme = theme
+        const meta = document.querySelector('meta[name="theme-color"]')
+        if (meta) meta.content = theme === 'light' ? '#faf6ef' : '#110f0e'
+      })()
+    </script>
+    <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23151413'/%3E%3Ccircle cx='32' cy='32' r='15' fill='%23b9251b'/%3E%3C/svg%3E">
+    <title>PianoBox</title>
+  </head>
+  <body>
+    <div id="app"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

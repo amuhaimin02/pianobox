@@ -1,0 +1,15 @@
+[Unit]
+Description=PianoBox Bluetooth pairing agent
+After=bluetooth.service
+Wants=bluetooth.service
+
+[Service]
+Type=simple
+ExecStart=/usr/bin/bt-agent -c NoInputNoOutput
+Restart=on-failure
+RestartSec=2
+KillSignal=SIGKILL
+TimeoutStopSec=3
+
+[Install]
+WantedBy=multi-user.target

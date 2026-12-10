@@ -1,0 +1,626 @@
+"""Run JACK dummy, MIDI input, and native playback against a built release."""
+
+import io
+import json
+import math
+import os
+import struct
+import subprocess
+import tempfile
+import time
+import wave
+from pathlib import Path
+
+import ble_midi_probe
+
+
+def long_sample(seconds=7):
+    output = io.BytesIO()
+    with wave.open(output, "wb") as file:
+        file.setparams((1, 2, 48000, 0, "NONE", "not compressed"))
+        file.writeframes(b"".join(
+            struct.pack("<h", round(10000 * math.sin(2 * math.pi * 220 * frame / 48000)))
+            for frame in range(int(seconds * 48000))))
+    return output.getvalue()
+
+
+def until(check, timeout=10):
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        try:
+            if result := check():
+                return result
+        except (OSError, ValueError):
+            pass
+        time.sleep(0.05)
+    raise RuntimeError(f"Timed out: {check.__name__}")
+
+
+def exercise_octave_shift(state, send, root):
+    selection = {"kind": "preset", "id": 2}
+
+    def set_shift(value):
+        with state.database(write=True) as db:
+            values = state.settings(db)
+            state.save_settings(db, values | {"pitch": values["pitch"] | {"octave_shift": value}})
+        time.sleep(0.15)
+
+    with state.database(write=True) as db:
+        previous = state.settings(db)
+        db.execute("INSERT INTO instruments (id,library,path,name,position) "
+                   "VALUES (7,'test','OctaveUpper.sfz','Octave Upper',7)")
+        db.execute("UPDATE instruments SET octave_shift=1 WHERE id=5")
+        db.execute("INSERT INTO presets (id,name,split,position) VALUES (2,'Octave Split',60,2)")
+        db.executemany("INSERT INTO preset_slots (preset,slot,instrument,octave_shift) VALUES (2,?,?,?)",
+                       [("upper1", 7, 1), ("lower", 5, -3)])
+        state.save_settings(db, previous | {
+            "selection": selection, "pitch": {"transpose": 0, "octave_shift": 2},
+            "volumes": previous["volumes"] | {"recording_playback": 100},
+        })
+    assert state.engine("play", **selection)["ok"]
+    until(lambda: state.engine("status")["active"] == 2 and
+          state.engine("status")["active_kind"] == "preset")
+    time.sleep(0.12)
+    send("peak")
+
+    take = "d" * 32
+    path = state.RECORDINGS / f"{take}.json"
+    assert state.engine("record-start", id=take)["ok"]
+    until(lambda: state.engine("status")["recorder"]["state"] == "recording")
+    # Physical key 36 goes to Lower even though its global pitch is 60.
+    # Instrument +1 and slot -3 move it back down to the Lower sample at 36.
+    send("902464")
+    time.sleep(0.2)
+    assert int(send("peak")) > 150, "the shifted note missed its physical split layer"
+    send("a02440")
+    set_shift(1)
+    send("903064")  # Physical key 48 now reaches the same sample as key 36.
+    time.sleep(0.10)
+    send("802400")
+    time.sleep(0.20)
+    send("peak")
+    time.sleep(0.10)
+    assert int(send("peak")) > 150, "releasing one key stopped another key's shifted note"
+    send("803000")
+    time.sleep(0.25)
+    send("peak")
+    time.sleep(0.10)
+    assert int(send("peak")) < 10, "a held note was stuck after the global shift changed"
+    assert state.engine("record-stop")["ok"]
+    until(path.exists)
+    captured = json.loads(path.read_text())
+    assert [0x90, 60, 100, 36] in [event[1:] for event in captured["events"]]
+    assert [0xA0, 60, 64, 36] in [event[1:] for event in captured["events"]]
+    assert [0x80, 60, 0, 48] in [event[1:] for event in captured["events"]]
+
+    # The file can be published before the controller finishes the save.
+    until(lambda: state.engine("status")["recorder"]["state"] == "idle")
+    result = state.engine("record-play", id=take, selection=selection)
+    assert result["ok"], result
+    until(lambda: state.engine("status")["recording_playback"]["playing"])
+    time.sleep(0.2)
+    assert int(send("peak")) > 150, "recorded split notes lost the original layer on replay"
+    assert state.engine("record-stop-play")["ok"]
+    until(lambda: not state.engine("status")["recording_playback"]["playing"])
+
+    wav = root / "octave-shift.wav"
+    subprocess.run([str(state.RELEASE / "bin/pianobox-engine"), "--render", str(root),
+                    str(path), str(wav)], capture_output=True, text=True, timeout=180, check=True)
+    with wave.open(str(wav), "rb") as audio:
+        audio.setpos(round(0.15 * audio.getframerate()))
+        assert any(audio.readframes(128)), "recorded split notes lost the original layer in WAV export"
+
+    time.sleep(0.25)
+    send("peak")
+    send("907364")  # Global +1 makes MIDI 127; the Upper 1 shift takes it out of range.
+    time.sleep(0.2)
+    assert int(send("peak")) < 10, "the layer let an out-of-range note sound"
+    send("807300")
+    with state.database(write=True) as db:
+        db.execute("UPDATE instruments SET octave_shift=0 WHERE id=5")
+        state.save_settings(db, previous)
+    assert state.engine("play", **previous["selection"])["ok"]
+    until(lambda: not state.engine("status")["busy"])
+
+
+def exercise_recording_transport(state, send):
+    take = "e" * 32
+    selection = {"kind": "instrument", "id": 1}
+    path = state.RECORDINGS / f"{take}.json"
+    path.write_text(json.dumps({"selection": selection, "events": [
+        [1.0, 0x90, 60, 100], [1.1, 0xB0, 64, 127],
+        [3.0, 0x80, 60, 0], [4.0, 0xB0, 64, 0],
+    ]}))
+
+    def playback():
+        return state.engine("status")["recording_playback"]
+
+    assert state.engine("record-play", id=take, selection=selection)["ok"]
+    until(lambda: playback()["id"] == take and playback()["playing"])
+    assert state.engine("recording-seek", position=2.0)["ok"]
+    until(lambda: playback()["position"] >= 2.0)
+    time.sleep(0.1)
+    assert int(send("peak")) > 100, "seeking into a held note failed to restore it"
+    assert state.engine("recording-pause", paused=True)["ok"]
+    until(lambda: playback()["paused"])
+    time.sleep(0.1)
+    send("peak")
+    time.sleep(0.1)
+    assert int(send("peak")) == 0, "pause left the recording sounding"
+    assert state.engine("recording-seek", position=0.0)["ok"]
+    until(lambda: playback()["position"] == 0)
+    assert state.engine("recording-pause", paused=False)["ok"]
+    until(lambda: not playback()["paused"])
+    time.sleep(0.1)
+    assert int(send("peak")) == 0, "seeking behind a note left stale voices sounding"
+    until(lambda: playback()["position"] > 1.15)
+    assert int(send("peak")) > 100, "resuming after a seek skipped the next note"
+
+    assert state.engine("recording-pause", paused=True)["ok"]
+    until(lambda: playback()["paused"])
+    assert state.engine("recording-marks", a=1.2, b=1.6)["ok"]
+    assert abs(playback()["a"] - 1.2) < 0.01
+    assert abs(playback()["b"] - 1.6) < 0.01
+    assert state.engine("recording-seek", position=1.5)["ok"]
+    until(lambda: 1.45 <= playback()["position"] <= 1.55)
+    assert state.engine("recording-pause", paused=False)["ok"]
+    until(lambda: playback()["position"] < 1.4, timeout=3)
+    assert state.engine("recording-marks", a=None, b=None)["ok"]
+    until(lambda: playback()["a"] is None and playback()["b"] is None)
+    assert state.engine("record-stop-play")["ok"]
+    until(lambda: not playback()["playing"])
+    path.unlink()
+
+
+def main():
+    with tempfile.TemporaryDirectory(prefix="pianobox-probe-") as folder, \
+         ble_midi_probe.fake_bluez() as (bus_address, bluez, bus):
+        root = Path(folder)
+        os.environ.update(PIANOBOX_STATE=str(root), PIANOBOX_RUNTIME=str(root / "r"),
+                          PIANOBOX_TEST_DUMMY="1", JACK_DEFAULT_SERVER="pianobox",
+                          DBUS_SYSTEM_BUS_ADDRESS=bus_address)
+        from runtime import controls, engine_service, library as sample_library, metronome, recordings, state
+        from test_hub import sample
+
+        capabilities = engine_service.device_capabilities("null")
+        assert {"PERIOD_SIZE", "PERIODS", "BUFFER_SIZE"} <= capabilities.keys(), capabilities
+
+        binary = root / "probe"
+        codec_probe = root / "ble-midi-codec"
+        subprocess.run(["g++", "-std=c++17", str(Path(__file__).with_name("ble_midi_codec.cpp")),
+                        "-o", str(codec_probe)], check=True)
+        subprocess.run([codec_probe], check=True)
+        recording_probe = root / "recording-probe"
+        test_dir = Path(__file__).resolve().parent
+        velocity_probe = root / "velocity-probe"
+        subprocess.run(["g++", "-std=c++17", str(test_dir / "velocity_probe.cpp"),
+                        "-o", str(velocity_probe)], check=True)
+        subprocess.run([velocity_probe], check=True)
+        json_c = subprocess.check_output(["pkg-config", "--cflags", "--libs", "json-c"],
+                                        text=True).split()
+        subprocess.run(["g++", "-std=c++17", str(test_dir / "recording_probe.cpp"),
+                        str(test_dir.parent / "engine/recordings.cpp"), "-pthread",
+                        *json_c, "-o", str(recording_probe)], check=True)
+        subprocess.run([recording_probe, root / "recording-limit.json"], check=True)
+        subprocess.run(["g++", "-std=c++17", str(Path(__file__).with_name("jack_probe.cpp")),
+                        "-ljack", "-pthread", "-o", str(binary)], check=True)
+        state.RUNTIME.mkdir()
+        state.SNAPSHOT.parent.mkdir()
+        library = state.LIBRARIES / "test"
+        library.mkdir(parents=True)
+        (library / "tone.wav").write_bytes(sample())
+        for name in ("A", "B"):
+            (library / f"{name}.sfz").write_text("<region> sample=tone.wav key=60")
+        (library / "Low.sfz").write_text("<region> sample=tone.wav key=36 ampeg_release=0.02")
+        (library / "OctaveUpper.sfz").write_text("<region> sample=tone.wav key=127")
+        (library / "Full.sfz").write_text("<region> sample=tone.wav")
+        state.initialize()
+        (state.TRACKS / "probe.wav").write_bytes(sample())
+        (state.TRACKS / "long.wav").write_bytes(long_sample())
+        with state.database(write=True) as db:
+            db.execute("INSERT INTO libraries (id,name,entries,position) VALUES ('test', 'Test', '[]', 1)")
+            for number, name in enumerate(("A", "B", "Missing"), 1):
+                db.execute("INSERT INTO instruments (id,library,path,name,gain_db,position) VALUES (?, 'test', ?, ?, ?, ?)",
+                           (number, name + ".sfz", name, 18 if number == 2 else 0, number))
+            db.execute("INSERT INTO instruments (id,library,path,name,gain_db,position) VALUES (5, 'test', 'Low.sfz', 'Low', 0, 5)")
+            db.execute("INSERT INTO instruments (id,library,path,name,gain_db,position) VALUES (6, 'test', 'Full.sfz', 'Full', 0, 6)")
+            db.execute("INSERT INTO tracks (id,name,file,position,duration,size) "
+                       "VALUES ('probe','Probe','probe.wav',1,3,1)")
+            db.execute("INSERT INTO tracks (id,name,file,position,duration,size) "
+                       "VALUES ('long','Long','long.wav',2,7,1)")
+            state.save_settings(db, state.DEFAULTS | {
+                "selection": {"kind": "instrument", "id": 1},
+                "volumes": state.DEFAULTS["volumes"] | {"master": 100},
+                "performance": {"buffer": 256, "periods": 2, "polyphony": 96}})
+        with (root / "test.log").open("w+") as log:
+            service = subprocess.Popen(["python3", "-m", "runtime.engine_service"], stdout=log, stderr=log)
+            probe = None
+            try:
+                until(lambda: state.engine("status")["active"] == 1)
+                probe = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                         text=True, stderr=log)
+                assert probe.stdout.readline().strip() == "ready"
+                until(lambda: bool(state.engine("status")["midi_input"]))
+
+                def send(line):
+                    probe.stdin.write(line + "\n")
+                    probe.stdin.flush()
+                    return probe.stdout.readline().strip()
+
+                send("903c64")
+                notes = until(lambda: state.engine("notes")["notes"])
+                assert any(note["key"] == 60 and note["velocity"] == 100 for note in notes), \
+                    f"MIDI notes were not captured for calibration: {notes}"
+                held = until(lambda: state.engine("keys")["keys"])
+                assert any(note["key"] == 60 and note["velocity"] == 100 for note in held), \
+                    f"held keys did not include the played note: {held}"
+                time.sleep(0.18)
+                assert int(send("peak")) > 150, "no sound from the designated instrument"
+                send("b0407f")
+                pedals = until(lambda: state.engine("notes").get("pedals"))
+                assert any(pedal["cc"] == 64 and pedal["value"] == 127 for pedal in pedals), \
+                    f"pedal input was not captured for shortcut learning: {pedals}"
+                assert state.engine("play", kind="instrument", id=2)["ok"]
+                until(lambda: state.engine("status")["waiting"])
+                send("803c00")
+                until(lambda: not any(
+                    note["key"] == 60 for note in state.engine("keys")["keys"]))
+                time.sleep(0.20)
+                assert state.engine("status")["active"] == 1, "switch while sustain was held"
+                send("b04000")
+                until(lambda: state.engine("status")["active"] == 2)
+                send("903c64")
+                time.sleep(0.20)
+                assert 150 < int(send("peak")) <= 9200, "no sound, or the true-peak limiter did not engage"
+                send("803c00")
+                assert state.engine("play", kind="instrument", id=3)["ok"]
+                until(lambda: state.engine("status")["error"])
+                assert state.engine("status")["active"] == 2, "failure replaced current instrument"
+                (library / "Outside.sfz").write_text("<region> sample=../other/tone.wav key=60")
+                other = state.LIBRARIES / "other"
+                other.mkdir()
+                (other / "tone.wav").write_bytes(sample())
+                try:
+                    sample_library.validate(library, library / "Outside.sfz")
+                except ValueError:
+                    pass
+                else:
+                    raise AssertionError("The sample importer accepted a reference outside the archive.")
+                (other / "Other.sfz").write_text("<region> sample=tone.wav key=60")
+                (library / "Linked.sfz").symlink_to(other / "Other.sfz")
+                with state.database(write=True) as db:
+                    db.execute("INSERT INTO instruments (id,library,path,name,gain_db,position) VALUES (4, 'test', 'Linked.sfz', 'Outside', 0, 4)")
+                assert state.engine("play", kind="instrument", id=4)["ok"]
+                until(lambda: not state.engine("status")["busy"])
+                result = state.engine("status")
+                assert result["active"] == 2 and result["error"], f"outside-library reference was accepted: {result}"
+                assert result["active_kind"] == "instrument"
+                assert state.engine("reset-xruns")["ok"]
+                assert state.engine("status")["xruns"] == 0
+
+                with state.database(write=True) as db:
+                    db.execute("INSERT INTO presets (id,name,split,position) VALUES (1,'Layered',60,1)")
+                    db.execute("INSERT INTO preset_slots (preset,slot,instrument,gain_db) VALUES (1,'upper1',1,0)")
+                    db.execute("INSERT INTO preset_slots (preset,slot,instrument,gain_db) VALUES (1,'upper2',2,-12)")
+                    db.execute("INSERT INTO preset_slots (preset,slot,instrument,gain_db) VALUES (1,'lower',5,0)")
+                assert state.engine("play", kind="preset", id=1)["ok"]
+                until(lambda: state.engine("status")["active_kind"] == "preset")
+                assert state.engine("status")["active"] == 1
+                time.sleep(0.2)
+                send("peak")
+                send("903c64")
+                time.sleep(0.2)
+                assert int(send("peak")) > 150, "the layered upper preset produced no sound"
+                send("803c00")
+                send("902464")
+                time.sleep(0.2)
+                assert int(send("peak")) > 150, "the lower split instrument produced no sound"
+                assert state.engine("panic")["ok"]
+                assert state.engine("cue", sound="success")["ok"]
+                assert state.engine("cue", sound="error")["ok"]
+                assert not state.engine("cue", sound="loud")["ok"]
+                time.sleep(0.2)
+                send("802400")
+
+                state.engine("controls", reset=True)
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["controls"] = {
+                        "hotkey": [{"kind": "key", "value": 108}, {"kind": "pedal", "value": 67}],
+                        "actions": {action["id"]: [] for action in controls.ACTIONS},
+                        "pedal_functions": {"64": "sustain", "66": "sostenuto", "67": "una_corda"},
+                    }
+                    values["controls"]["actions"]["master_volume_up"] = [
+                        {"kind": "key", "value": 60}, {"kind": "pedal", "value": 64}]
+                    state.save_settings(db, values)
+                assert state.engine("play", kind="instrument", id=6)["ok"]
+                until(lambda: state.engine("status")["active"] == 6 and not state.engine("status")["busy"])
+                time.sleep(0.2)
+                send("peak")
+                state.engine("controls", reset=True)
+                send("906c64")
+                time.sleep(0.2)
+                assert int(send("peak")) > 150, "the hotkey key did not play on the instrument"
+                send("903c64")
+                events = until(lambda: state.engine("controls")["controls"])
+                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_up"]["code"] for event in events), \
+                    f"the action key did not produce a control event: {events}"
+                send("803c00")
+                send("806c00")
+                time.sleep(0.3)
+                send("peak")
+                send("903c64")
+                time.sleep(0.2)
+                assert int(send("peak")) > 150, "action keys did not play without a hotkey"
+                send("803c00")
+                time.sleep(0.3)
+
+                state.engine("controls", reset=True)
+                send("b0407f")
+                events = until(lambda: state.engine("controls")["controls"])
+                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_up"]["code"] for event in events), \
+                    f"the pedal action did not produce a control event: {events}"
+                send("b04000")
+
+                state.engine("controls", reset=True)
+                send("b0437f")
+                time.sleep(0.2)
+                send("peak")
+                send("903c64")
+                events = until(lambda: state.engine("controls")["controls"])
+                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_up"]["code"] for event in events), \
+                    f"the pedal hotkey did not produce a control event: {events}"
+                time.sleep(0.4)
+                send("peak")
+                time.sleep(0.2)
+                assert int(send("peak")) <= 150, "the action key sounded while the hotkey was held"
+                send("803c00")
+                send("b04300")
+                time.sleep(0.2)
+
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["metronome"] = metronome.defaults() | {
+                        "bpm": 240, "beats": 4, "sound": 1}
+                    state.save_settings(db, values)
+                assert state.engine("metronome", toggle=True)["ok"]
+                until(lambda: state.engine("status")["metronome_beat"] >= 1)
+                clicked = state.engine("status")
+                assert clicked["metronome"], clicked
+                assert clicked["metronome_beat"] >= 1, clicked
+                assert 0 <= clicked["metronome_phase"] < 1, clicked
+                assert clicked["metronome_bpm"] == 240, clicked
+                assert clicked["metronome_beats"] == 4, clicked
+                time.sleep(0.6)
+                advanced = state.engine("status")
+                assert advanced["metronome_beat"] >= clicked["metronome_beat"] + 2, advanced
+                assert int(send("peak")) > 100, "the metronome produced no sound"
+
+                # Cues stay silent while the metronome runs and the toggle
+                # itself never cues, so the click is not interrupted.
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["volumes"] = values["volumes"] | {"metronome": 0}
+                    state.save_settings(db, values)
+                time.sleep(0.2)
+                send("peak")
+                assert state.engine("cue", sound="success")["ok"]
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["volumes"] = values["volumes"] | {"master": 90}
+                    state.save_settings(db, values)
+                time.sleep(0.4)
+                assert int(send("peak")) == 0, "a cue interrupted the running metronome"
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["volumes"] = values["volumes"] | {"master": 100, "metronome": 100}
+                    state.save_settings(db, values)
+                time.sleep(0.2)
+                assert state.engine("metronome", toggle=True)["ok"]
+                until(lambda: not state.engine("status")["metronome"])
+                send("peak")
+                time.sleep(0.12)
+                assert int(send("peak")) == 0, "stopping the metronome produced a cue"
+                time.sleep(0.3)
+                send("peak")
+                time.sleep(0.3)
+                assert int(send("peak")) == 0, "the metronome kept sounding after stop"
+
+                info = subprocess.run(
+                    [str(state.RELEASE / "bin/pianobox-engine"), "--track-info",
+                     str(state.TRACKS / "probe.wav")],
+                    capture_output=True, text=True, check=True)
+                metadata = json.loads(info.stdout)
+                assert metadata["ok"] and 2.9 < metadata["duration"] < 3.1, metadata
+                assert metadata["extension"] == "wav", metadata
+                assert state.engine("track-play", id="probe")["ok"]
+                until(lambda: state.engine("status")["track"]["id"] == "probe" and
+                      state.engine("status")["track"]["playing"])
+                time.sleep(0.25)
+                assert int(send("peak")) > 100, "the backing track produced no sound"
+                track_session = state.engine("status")["track"]["session"]
+                assert not state.engine("track-seek", position=2.0, session="0")["ok"]
+                assert state.engine("track-pause", paused=True, session=track_session)["ok"]
+                until(lambda: not state.engine("status")["track"]["playing"])
+                paused = state.engine("status")["track"]["position"]
+                time.sleep(0.3)
+                assert abs(state.engine("status")["track"]["position"] - paused) < 0.05, \
+                    "the paused track kept moving"
+                assert state.engine("track-seek", position=1.0)["ok"]
+                time.sleep(0.2)
+                assert abs(state.engine("status")["track"]["position"] - 1.0) < 0.1, \
+                    "seeking while paused did not move the track"
+                assert state.engine("track-pause", paused=False)["ok"]
+                until(lambda: state.engine("status")["track"]["playing"])
+                assert state.engine("track-seek", position=1.4)["ok"]
+                until(lambda: state.engine("status")["track"]["position"] >= 1.2)
+                assert state.engine("track-marks", a=0.3, b=0.8)["ok"]
+                time.sleep(1.2)
+                looped = state.engine("status")["track"]
+                assert looped["playing"] and 0.25 <= looped["position"] < 0.85, looped
+                assert state.engine("track-marks", a=None, b=None)["ok"]
+                assert state.engine("track-stop")["ok"]
+                until(lambda: not state.engine("status")["track"]["playing"])
+
+                assert state.engine("track-play", id="probe")["ok"]
+                until(lambda: state.engine("status")["track"]["id"] == "probe" and
+                      state.engine("status")["track"]["playing"])
+                time.sleep(0.2)
+                assert int(send("peak")) > 100, "the stopped track did not restart"
+                assert state.engine("track-stop")["ok"]
+                until(lambda: not state.engine("status")["track"]["playing"])
+
+                assert state.engine("track-speed", speed=0.75)["ok"]
+                assert state.engine("track-play", id="probe")["ok"]
+                until(lambda: state.engine("status")["track"]["position"] >= 0.4)
+                assert int(send("peak")) > 100, "The stretched track produced no sound."
+                assert state.engine("track-stop")["ok"]
+                until(lambda: not state.engine("status")["track"]["playing"])
+                assert state.engine("track-speed", speed=1.0)["ok"]
+
+                assert state.engine("track-play", id="long")["ok"]
+                until(lambda: state.engine("status")["track"]["id"] == "long" and
+                      state.engine("status")["track"]["playing"])
+                time.sleep(0.2)
+                assert int(send("peak")) > 100, "the long track produced no sound"
+                until(lambda: state.engine("status")["track"]["position"] >= 4.5, timeout=8)
+                time.sleep(0.2)
+                assert state.engine("status")["track"]["playing"] and int(send("peak")) > 100, \
+                    "the long track stopped after the streaming ring wrapped"
+                assert state.engine("track-seek", position=5.5)["ok"]
+                until(lambda: state.engine("status")["track"]["position"] >= 5.5)
+                time.sleep(0.2)
+                assert int(send("peak")) > 100, "the long track did not resume after seeking"
+                until(lambda: not state.engine("status")["track"]["playing"], timeout=5)
+                assert state.engine("status")["track"]["position"] >= 6.8
+                assert state.engine("track-pause", paused=False)["ok"]
+                until(lambda: state.engine("status")["track"]["playing"])
+                time.sleep(0.2)
+                assert state.engine("status")["track"]["position"] < 1.0
+                assert int(send("peak")) > 100, "the finished track did not restart"
+                assert state.engine("track-stop")["ok"]
+                until(lambda: not state.engine("status")["track"]["playing"])
+
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    state.save_settings(db, values | {"selection": {"kind": "instrument", "id": 6}})
+                take = "b" * 32
+                assert state.engine("record-start", id=take)["ok"]
+                until(lambda: state.engine("status")["recorder"]["state"] == "recording")
+                send("906c64")
+                send("903c64")
+                time.sleep(0.12)
+                send("803c00")
+                send("806c00")
+                send("903e64")
+                time.sleep(0.8)
+                send("803e00")
+                assert state.engine("record-stop")["ok"]
+                take_path = state.RECORDINGS / f"{take}.json"
+                until(lambda: take_path.exists())
+                take_data = json.loads(take_path.read_text())
+                recorded_keys = {event[2] for event in take_data["events"]
+                                 if event[1] & 0xF0 in (0x80, 0x90)}
+                assert 62 in recorded_keys, f"the musical note was not recorded: {recorded_keys}"
+                assert 108 in recorded_keys, "The normally sounding hotkey was not recorded."
+                assert 60 not in recorded_keys, f"The suppressed shortcut key was recorded: {recorded_keys}"
+
+                until(lambda: not state.engine("status")["recorder"].get("events"))
+                assert state.engine("record-play", id=take,
+                                    selection=take_data["selection"])["ok"]
+                until(lambda: state.engine("status")["recording_playback"]["playing"])
+                time.sleep(0.2)
+                assert int(send("peak")) > 150, "recording playback produced no sound"
+                assert state.engine("record-stop-play")["ok"]
+                until(lambda: not state.engine("status")["recording_playback"]["playing"])
+
+                exercise_recording_transport(state, send)
+
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["general"]["cues"] = False
+                    values["volumes"]["live_instrument"] = 0
+                    state.save_settings(db, values)
+                time.sleep(0.3)
+                send("peak")
+                assert not state.engine("last-minute-play")["ok"]
+                assert state.engine("auto-record-play")["ok"]
+                until(lambda: state.engine("status")["recording_playback"]["playing"])
+                preview = state.engine("status")["recording_playback"]
+                peaks = state.engine("auto-record-peaks", session=preview["session"])
+                assert peaks["ok"] and 1 < len(peaks["peaks"]) <= 2401 and max(peaks["peaks"]) > 0, peaks
+                assert abs(peaks["duration"] - preview["duration"]) < .01, (peaks["duration"], preview)
+                assert not state.engine("auto-record-peaks", session="0")["ok"]
+                assert not state.engine("recording-pause", paused=True, session="0")["ok"]
+                time.sleep(0.2)
+                assert int(send("peak")) > 100, "live play volume muted the auto-record playback"
+
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["volumes"]["live_instrument"] = 100
+                    values["volumes"]["recording_playback"] = 0
+                    state.save_settings(db, values)
+                time.sleep(0.2)
+                send("peak")
+                time.sleep(0.2)
+                assert state.engine("status")["recording_playback"]["playing"]
+                assert int(send("peak")) == 0, "recording playback volume did not mute auto-record playback"
+                send("903c64")
+                time.sleep(0.2)
+                assert int(send("peak")) > 100, "muting auto-record playback also muted live play"
+                send("803c00")
+
+                assert state.engine("record-stop-play")["ok"]
+                auto_record = "c" * 32
+                assert state.engine("auto-record-save", id=auto_record)["ok"]
+                auto_path = state.RECORDINGS / f"{auto_record}.json"
+                until(auto_path.is_file)
+                assert json.loads(auto_path.read_text())["auto_record"] is True
+
+                wav = root / "recording.wav"
+                rendered = subprocess.run(
+                    [str(state.RELEASE / "bin/pianobox-engine"), "--render", str(root),
+                     str(take_path), str(wav)],
+                    capture_output=True, text=True, timeout=180)
+                assert rendered.returncode == 0, rendered.stderr + rendered.stdout
+                info = subprocess.run(
+                    [str(state.RELEASE / "bin/pianobox-engine"), "--track-info", str(wav)],
+                    capture_output=True, text=True, check=True)
+                metadata = json.loads(info.stdout)
+                assert metadata["ok"] and metadata["duration"] > 0.5, metadata
+
+                preset_take = root / "preset-take.json"
+                recordings.write_file(preset_take, {"selection": {"kind": "preset", "id": 1}},
+                                      [[0.0, 0x90, 36, 90], [0.3, 0x80, 36, 0],
+                                       [0.6, 0x90, 60, 90], [0.9, 0x80, 60, 0]])
+                preset_wav = root / "preset.wav"
+                rendered = subprocess.run(
+                    [str(state.RELEASE / "bin/pianobox-engine"), "--render", str(root),
+                     str(preset_take), str(preset_wav)],
+                    capture_output=True, text=True, timeout=180)
+                assert rendered.returncode == 0, rendered.stderr + rendered.stdout
+                with wave.open(str(preset_wav), "rb") as audio:
+                    rate = audio.getframerate()
+                    for offset in (0.15, 0.75):
+                        audio.setpos(round(offset * rate))
+                        assert any(audio.readframes(128)), "The rendered preset slot produced no sound."
+
+                exercise_octave_shift(state, send, root)
+                ble_midi_probe.exercise(state, send, bluez, bus)
+                print("JACK and Bluetooth MIDI, layered presets, split, panic, sustain-safe switching, "
+                      "control shortcuts, key suppression, metronome, backing track playback, "
+                      "A-B repeat, octave shift, recording capture/auto-record/export, and native path checks passed.")
+            except BaseException:
+                log.seek(0)
+                print(log.read())
+                raise
+            finally:
+                if probe:
+                    probe.stdin.close()
+                    probe.wait(timeout=5)
+                service.terminate()
+                service.wait(timeout=12)
+
+
+if __name__ == "__main__":
+    main()

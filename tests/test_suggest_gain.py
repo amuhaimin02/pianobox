@@ -1,0 +1,115 @@
+"""Checks for the calibration phrase and gain calculation behind Suggest."""
+
+import array
+import contextlib
+import io
+import types
+import unittest
+from unittest import mock
+
+from runtime import suggest_gain
+
+
+def note_ons(events, start, end):
+    return [message for timestamp, message in events
+            if start <= timestamp < end and message[0] == 0x90]
+
+
+class CalibrationPhraseTest(unittest.TestCase):
+    def test_phrase_is_short_and_windows_fit_inside_it(self):
+        events, windows = suggest_gain.calibration_phrase()
+        self.assertLessEqual(suggest_gain.PHRASE_END_MS, 15000)
+        self.assertEqual(max(timestamp for timestamp, _ in events),
+                         suggest_gain.PHRASE_END_MS)
+        self.assertEqual([timestamp for timestamp, _ in events],
+                         sorted(timestamp for timestamp, _ in events))
+        self.assertEqual(set(windows), {"reference", "single", 80})
+        ordered = [windows["reference"], windows["single"], windows[80]]
+        for (_, end), (next_start, _) in zip(ordered, ordered[1:]):
+            self.assertLessEqual(end, next_start)
+        self.assertLessEqual(ordered[-1][1], suggest_gain.PHRASE_END_MS)
+
+    def test_phrase_only_plays_measured_material(self):
+        events, windows = suggest_gain.calibration_phrase()
+        reference = note_ons(events, *windows["reference"])
+        self.assertEqual(len(reference), 15)
+        self.assertEqual({message[2] for message in reference}, {80})
+        single = note_ons(events, *windows["single"])
+        self.assertEqual(len(single), 9)
+        self.assertEqual({message[2] for message in single}, {127})
+        chord = note_ons(events, *windows[80])
+        self.assertEqual(len(chord), 35)
+        self.assertEqual({message[2] for message in chord}, {80})
+
+
+def make_args(**overrides):
+    values = {
+        "sfz": "tone.sfz",
+        "target_peak": -2.0,
+        "target_lufs": -17.0,
+        "limiter_threshold": -1.0,
+        "chord_overshoot": 1.0,
+        "allow_limiting": False,
+        "peak_safe": False,
+        "min_gain": -20.0,
+        "max_gain": 20.0,
+    }
+    values.update(overrides)
+    return types.SimpleNamespace(**values)
+
+
+class ReportTest(unittest.TestCase):
+    def run_report(self, loudness=-20.0, peaks=None, reference_sample=8192,
+                   single_sample=16384, **arg_overrides):
+        _, windows = suggest_gain.calibration_phrase()
+        samples = array.array("h", [0]) * (suggest_gain.PHRASE_END_MS * 48)
+        samples[48000] = reference_sample
+        samples[384000] = single_sample
+        peaks = peaks or {}
+        with mock.patch.object(suggest_gain, "read_wav",
+                               return_value=(48000, [samples, samples])), \
+                mock.patch.object(suggest_gain, "integrated_loudness",
+                                  return_value=loudness), \
+                mock.patch.object(
+                    suggest_gain, "true_peak",
+                    side_effect=lambda channels: peaks[len(channels[0])]):
+            output = io.StringIO()
+            with contextlib.redirect_stdout(output), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                suggest_gain.report(make_args(**arg_overrides), "unused.wav", windows)
+        return output.getvalue()
+
+    def test_expressive_gain_matches_loudness_when_chord_peak_allows(self):
+        output = self.run_report(peaks={336000: -6.0, 192000: -3.0})
+        lines = output.splitlines()
+        self.assertIn("mode=expressive", lines)
+        self.assertIn("gain_db=3", lines)
+
+    def test_expressive_gain_is_limited_by_loudness_match(self):
+        output = self.run_report(loudness=-23.0, peaks={336000: -12.0, 192000: -12.0})
+        self.assertIn("gain_db=6", output.splitlines())
+
+    def test_gain_is_clamped_to_the_slider_range(self):
+        output = self.run_report(loudness=-40.0, peaks={336000: -30.0, 192000: -30.0})
+        self.assertIn("gain_db=20", output.splitlines())
+
+    def test_peak_safe_mode_uses_the_single_note_peak(self):
+        output = self.run_report(peaks={336000: -6.0, 192000: -3.0},
+                                 peak_safe=True, target_lufs=-22.0)
+        lines = output.splitlines()
+        self.assertIn("mode=peak-safe", lines)
+        self.assertIn("gain_db=-2", lines)
+
+    def test_clipped_reference_fails(self):
+        with self.assertRaises(SystemExit):
+            self.run_report(reference_sample=32767,
+                            peaks={336000: -6.0, 192000: -3.0})
+
+    def test_silent_phrase_fails(self):
+        with self.assertRaises(SystemExit):
+            self.run_report(reference_sample=0, single_sample=0,
+                            peaks={336000: -6.0, 192000: -3.0})
+
+
+if __name__ == "__main__":
+    unittest.main()

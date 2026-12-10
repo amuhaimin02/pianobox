@@ -1,0 +1,35 @@
+[Unit]
+Description=PianoBox Hub
+After=network.target
+
+[Service]
+User=pianobox-hub
+Group=pianobox
+SupplementaryGroups=bluetooth
+Environment=PYTHONPATH=/opt/pianobox/current/hub
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=PIANOBOX_PORT=80
+# install.sh writes the chosen port here; the leading - keeps the unit usable
+# when the file is absent.
+EnvironmentFile=-/etc/pianobox/install.conf
+# Dual-stack: Avahi publishes both A and AAAA records for the .local name, and
+# Linux accepts IPv4 on an IPv6 wildcard socket when net.ipv6.bindv6only=0.
+ExecStart=/usr/bin/gunicorn --bind [::]:${PIANOBOX_PORT} --worker-class gthread --workers 1 --threads 4 wsgi:create_app()
+Restart=on-failure
+RestartSec=2
+Nice=5
+IOSchedulingClass=best-effort
+IOSchedulingPriority=6
+UMask=0027
+NoNewPrivileges=yes
+# Ports below 1024 normally require root. Keep the Hub unprivileged and grant
+# only the capability to bind the configured port.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/pianobox
+
+[Install]
+WantedBy=multi-user.target

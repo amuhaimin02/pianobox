@@ -1,0 +1,401 @@
+"""Own the private JACK server, run the engine, and report ALSA status."""
+
+import json
+import os
+import re
+import signal
+import subprocess
+import time
+
+try:
+    import dbus
+except ImportError:  # The engine service runs on Linux, but keep tests portable.
+    dbus = None
+
+from . import bluetooth
+from .performance import parse_hw_params, recommend, resolve
+from .state import RELEASE, RUNTIME, SNAPSHOT, STATE, atomic_json
+
+JACK = "pianobox"
+ALSA_DEVICE = re.compile(r"^card \d+: (\S+) \[(.+?)\], device (\d+): (.+)$")
+RUNNING = True
+RECOMMENDATIONS = {}
+
+
+def parse_bluealsa_pcms(text):
+    """Return the properties printed by bluealsa-cli --verbose list-pcms."""
+    pcms = []
+    current = None
+    for raw in text.splitlines():
+        line = raw.strip()
+        if not line:
+            continue
+        if line.startswith("/"):
+            current = {"path": line}
+            pcms.append(current)
+            continue
+        if line.startswith("PCM:") and "/org/bluealsa/" in line:
+            current = {"path": line.split(":", 1)[1].strip()}
+            pcms.append(current)
+            continue
+        if current is None or ": " not in line:
+            continue
+        name, value = line.split(": ", 1)
+        current[name.strip().lower().replace(" ", "_")] = value.strip()
+    for pcm in pcms:
+        address = re.search(r"dev_([0-9A-Fa-f_]+)", pcm.get("device", ""))
+        pcm["address"] = address.group(1).replace("_", ":") if address else ""
+        pcm["running"] = pcm.get("running", "").lower() in ("true", "yes", "1")
+        pcm["transport"] = pcm.get("transport", "")
+        sampling = re.search(r"\d+", pcm.get("sampling", ""))
+        pcm["sampling"] = int(sampling.group(0)) if sampling else 48000
+        pcm["alsa_device"] = "bluealsa" + (f":DEV={pcm['address']}" if pcm["address"] else "")
+    return pcms
+
+
+def bluealsa_objects(objects):
+    """Convert BlueALSA ObjectManager data into the small PCM view used here."""
+    pcms = []
+    for path, interfaces in objects.items():
+        properties = interfaces.get("org.bluealsa.PCM1")
+        if not properties:
+            continue
+        device = str(properties.get("Device", ""))
+        source = device or str(path)
+        address = re.search(r"dev_([0-9A-Fa-f_]+)", source)
+        address = address.group(1).replace("_", ":") if address else ""
+        try:
+            sampling = int(properties.get("Sampling", 48000))
+        except (TypeError, ValueError):
+            sampling = 48000
+        pcms.append({
+            "path": str(path),
+            "device": device,
+            "address": address,
+            "running": bool(properties.get("Running", False)),
+            "transport": str(properties.get("Transport", "")),
+            "sampling": sampling,
+            "alsa_device": "bluealsa" + (f":DEV={address}" if address else ""),
+        })
+    pcms.sort(key=lambda pcm: pcm["path"])
+    return pcms
+
+
+def bluealsa_cli_pcms():
+    """Fallback for BlueALSA versions or installs without ObjectManager."""
+    try:
+        result = subprocess.run(["bluealsa-cli", "-q", "-v", "list-pcms"],
+                                capture_output=True, text=True, timeout=2,
+                                env=os.environ | {"LC_ALL": "C"})
+    except FileNotFoundError:
+        return [], "Bluetooth audio isn’t set up on this device."
+    except subprocess.TimeoutExpired:
+        return [], "Bluetooth audio isn’t responding."
+    if result.returncode != 0:
+        return [], "Bluetooth audio is unavailable."
+    return parse_bluealsa_pcms(result.stdout), ""
+
+
+def bridge_command(pcm):
+    # bluealsa-aplay owns the BlueALSA PCM lifecycle and writes through the
+    # ALSA JACK plugin into the engine's aux ports.
+    return [
+        "bluealsa-aplay",
+        "-D", "pianobox_bt",
+        "--volume=software",
+        "--profile-a2dp",
+        pcm.get("address") or "00:00:00:00:00:00",
+    ]
+
+
+def bluealsa_pcms():
+    """Read BlueALSA's PCM list without letting a missing service stop audio."""
+    if dbus is not None:
+        try:
+            bus = dbus.SystemBus()
+            objects = bus.call_blocking("org.bluealsa", "/org/bluealsa",
+                                        "org.freedesktop.DBus.ObjectManager",
+                                        "GetManagedObjects", "", (), timeout=2)
+            if isinstance(objects, dict):
+                return bluealsa_objects(objects), ""
+            return [], "Bluetooth audio is unavailable."
+        except dbus.exceptions.DBusException as error:
+            if error.get_dbus_name() not in (
+                    "org.freedesktop.DBus.Error.UnknownMethod",
+                    "org.freedesktop.DBus.Error.UnknownObject",
+                    "org.freedesktop.DBus.Error.UnknownInterface"):
+                return [], "Bluetooth audio is unavailable."
+    return bluealsa_cli_pcms()
+
+
+def stop_requested(*_):
+    global RUNNING
+    RUNNING = False
+
+
+def playback_outputs():
+    result = subprocess.run(["aplay", "-l"], capture_output=True, text=True,
+                            timeout=3, env=os.environ | {"LC_ALL": "C"})
+    outputs = []
+    for line in result.stdout.splitlines():
+        match = ALSA_DEVICE.match(line)
+        if match:
+            card, name, number, label = match.groups()
+            outputs.append({"id": f"hw:CARD={card},DEV={number}", "name": f"{name} · {label}",
+                            "hdmi": "HDMI" in label.upper()})
+    return outputs
+
+
+def default_output(outputs):
+    return next((item for item in outputs if not item["hdmi"]),
+                outputs[0] if outputs else None)
+
+
+def stop(process):
+    if process is None or process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=4)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait()
+
+
+def device_capabilities(device):
+    try:
+        result = subprocess.run(
+            [RELEASE / "bin/pianobox-engine", "--output-capabilities", device],
+            capture_output=True, text=True, timeout=4, env=os.environ | {"LC_ALL": "C"})
+    except (OSError, subprocess.TimeoutExpired):
+        return {}
+    return parse_hw_params(result.stdout) if result.returncode == 0 else {}
+
+
+def recommendation(device):
+    """Prefer the device's reported ranges, with a safe fallback when it is busy."""
+    if device in RECOMMENDATIONS:
+        return RECOMMENDATIONS[device]
+    capabilities = device_capabilities(device)
+    choice = recommend(capabilities)
+    if capabilities:
+        RECOMMENDATIONS[device] = choice
+    return choice
+
+
+def snapshot_config():
+    try:
+        value = json.loads(SNAPSHOT.read_text())
+        return value if isinstance(value, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
+
+def bluetooth_midi_status(path):
+    try:
+        value = json.loads(path.read_text())
+        if isinstance(value, dict):
+            return value
+    except (OSError, ValueError):
+        pass
+    return {"available": False, "message": "Starting Bluetooth MIDI…"}
+
+
+def main():
+    signal.signal(signal.SIGTERM, stop_requested)
+    signal.signal(signal.SIGINT, stop_requested)
+    env = os.environ | {"JACK_DEFAULT_SERVER": JACK, "XDG_RUNTIME_DIR": str(RUNTIME)}
+    jack = engine = bridge = midi_bridge = None
+    midi_status_path = RUNTIME / "ble-midi.json"
+    midi_retry_at = 0
+    midi_probe_at = 0
+    midi_available = False
+    bridge_device = None
+    selected = None
+    running_buffer = running_periods = 0
+    recommendation_for_output = recommend()
+    retry_at = 0
+    bt_next = 0
+    bt_retry_at = 0
+    bt_pcms = []
+    bt_probe_error = ""
+    bt_bridge_error = ""
+    bt_available = False
+    status = None
+    dummy = os.environ.get("PIANOBOX_TEST_DUMMY") == "1"
+    try:
+        while RUNNING:
+            outputs = ([{"id": "dummy", "name": "JACK dummy", "hdmi": False}]
+                       if dummy else playback_outputs())
+            config = snapshot_config()
+            device = config.get("output", "")
+            audio = config.get("performance")
+            if not isinstance(audio, dict):
+                audio = {}
+            default = default_output(outputs)
+            if device == "auto":
+                device = ""
+            output = device or (default["id"] if default else "")
+            attached = any(item["id"] == output for item in outputs)
+            recommendation_for_output = (
+                recommend() if dummy or not output else
+                RECOMMENDATIONS.get(output) or recommend())
+            wanted = resolve(audio, recommendation_for_output)
+            restart = (output != selected or not attached or (jack and jack.poll() is not None)
+                       or wanted["buffer"] != running_buffer
+                       or wanted["periods"] != running_periods)
+            if restart:
+                stop(midi_bridge)
+                stop(bridge)
+                stop(engine)
+                stop(jack)
+                bridge = None
+                bridge_device = None
+                engine = jack = None
+                midi_bridge = None
+                midi_retry_at = 0
+                midi_probe_at = 0
+                midi_status_path.unlink(missing_ok=True)
+                bt_next = bt_retry_at = 0
+                bt_pcms = []
+                bt_probe_error = ""
+                bt_bridge_error = ""
+                bt_available = False
+                (RUNTIME / "control.sock").unlink(missing_ok=True)
+                if (output != selected or wanted["buffer"] != running_buffer
+                        or wanted["periods"] != running_periods):
+                    retry_at = 0
+                selected = output
+                if attached and output:
+                    recommendation_for_output = recommend() if dummy else recommendation(output)
+                    wanted = resolve(audio, recommendation_for_output)
+                    running_buffer = wanted["buffer"]
+                    running_periods = wanted["periods"]
+                else:
+                    running_buffer = running_periods = 0
+            message = "Waiting for the selected audio output."
+            now = time.monotonic()
+            if attached:
+                message = "Audio is starting…"
+                if jack is None and now >= retry_at:
+                    buffer = running_buffer or wanted["buffer"]
+                    periods = running_periods or wanted["periods"]
+                    driver = (["-d", "dummy", "-r", "48000", "-p", str(buffer)] if dummy else
+                              ["-d", "alsa", "-P", output, "-r", "48000", "-p", str(buffer),
+                               "-n", str(periods), "-X", "seq"])
+                    scheduling = "--no-realtime" if dummy else "--realtime"
+                    jack = subprocess.Popen(["jackd", "--name", JACK, scheduling, "--sync",
+                                             "--port-max", "64", *driver], env=env)
+                    retry_at = now + 4
+                if jack and (engine is None or engine.poll() is not None) and now >= retry_at - 3:
+                    engine = subprocess.Popen([RELEASE / "bin/pianobox-engine", RUNTIME, STATE, RELEASE / "assets"],
+                                              env=env)
+            audio_online = bool(jack and jack.poll() is None
+                                and engine and engine.poll() is None)
+            if audio_online and midi_bridge is None and now >= midi_probe_at:
+                # The native probe supplies a simulated BlueZ bus for dummy mode.
+                midi_available = dummy or bluetooth.adapter_available()
+                midi_probe_at = now + 5
+            midi_error = ""
+            if midi_bridge is not None and (not audio_online or midi_bridge.poll() is not None):
+                if midi_bridge.poll() is not None:
+                    midi_retry_at = now + 4
+                    midi_probe_at = 0
+                stop(midi_bridge)
+                midi_bridge = None
+                midi_status_path.unlink(missing_ok=True)
+            if not audio_online:
+                midi_error = "Waiting for audio."
+            elif midi_available and midi_bridge is None and now >= midi_retry_at:
+                midi_status_path.unlink(missing_ok=True)
+                try:
+                    midi_bridge = subprocess.Popen(
+                        [RELEASE / "bin/pianobox-midi-bridge", midi_status_path], env=env)
+                except OSError as error:
+                    print(f"Could not start Bluetooth MIDI: {error}", flush=True)
+                    midi_retry_at = now + 4
+            if audio_online and midi_available and midi_bridge is None:
+                midi_error = "Bluetooth MIDI stopped. Retrying."
+            if dummy:
+                bt_pcms, bt_probe_error, bt_available = [], "Bluetooth audio is disabled in test mode.", False
+                bt_bridge_error = ""
+            elif not audio_online:
+                if bridge is not None:
+                    stop(bridge)
+                    bridge = None
+                    bridge_device = None
+                bt_pcms, bt_probe_error, bt_available = [], "", False
+                bt_bridge_error = ""
+            elif now >= bt_next:
+                bt_pcms, bt_probe_error = bluealsa_pcms()
+                bt_available = not bt_probe_error
+                bt_next = now + 1.5
+
+            if bridge is not None and bridge.poll() is not None:
+                stop(bridge)
+                bridge = None
+                bridge_device = None
+                bt_retry_at = now + 4
+                bt_bridge_error = "Bluetooth audio stopped. Retrying."
+
+            active = None
+            if bt_available and not bt_probe_error:
+                sinks = [pcm for pcm in bt_pcms
+                         if pcm.get("transport", "").lower() == "a2dp-sink"]
+                active = next((pcm for pcm in sinks if pcm["running"]),
+                              sinks[0] if sinks else None)
+                if active is None:
+                    if bridge is not None:
+                        stop(bridge)
+                        bridge = None
+                        bridge_device = None
+                    bt_bridge_error = ""
+                else:
+                    if bridge is None and now >= bt_retry_at:
+                        try:
+                            bridge = subprocess.Popen(
+                                bridge_command(active), env=env,
+                                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+                            bridge_device = active["address"]
+                            bt_bridge_error = ""
+                        except OSError:
+                            bridge = None
+                            bt_retry_at = now + 4
+                            bt_bridge_error = "Bluetooth audio couldn’t start."
+                    elif bridge is not None and bridge_device != active["address"]:
+                        stop(bridge)
+                        bridge = None
+                        bridge_device = None
+                        bt_retry_at = now
+                        bt_bridge_error = ""
+
+            bluetooth_audio = {
+                "available": bt_available,
+                "streaming": bool(active is not None and active["running"]
+                                  and bridge is not None and bridge.poll() is None),
+                "bridge": bool(bridge is not None and bridge.poll() is None),
+                "device": active["address"] if active else "",
+                "sampling": active.get("sampling", 0) if active else 0,
+                "message": bt_probe_error or bt_bridge_error,
+            }
+            updated = {"outputs": outputs, "output": selected if attached else "", "message": message,
+                       "recommended": recommendation_for_output,
+                       "buffer": running_buffer if jack else 0,
+                       "periods": running_periods if jack else 0,
+                       "bluetooth": bluetooth_audio,
+                       "bluetooth_midi": ({"available": False, "message": midi_error} if midi_error
+                                          else bluetooth_midi_status(midi_status_path) if midi_bridge
+                                          else {"available": False, "message": ""})}
+            if updated != status:
+                atomic_json(RUNTIME / "runtime.json", updated, 0o640)
+                status = updated
+            time.sleep(0.75)
+    finally:
+        stop(midi_bridge)
+        stop(bridge)
+        stop(engine)
+        stop(jack)
+
+
+if __name__ == "__main__":
+    main()

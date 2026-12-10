@@ -1,0 +1,29 @@
+[Unit]
+Description=PianoBox audio and MIDI engine
+After=sound.target
+
+[Service]
+User=pianobox-engine
+Group=pianobox
+SupplementaryGroups=audio
+Environment=PYTHONPATH=/opt/pianobox/current/hub
+Environment=PYTHONDONTWRITEBYTECODE=1
+Environment=JACK_NO_AUDIO_RESERVATION=1
+RuntimeDirectory=pianobox-engine
+RuntimeDirectoryMode=0750
+UMask=0027
+LimitMEMLOCK=128M
+LimitRTPRIO=20
+ExecStart=/usr/bin/python3 -m runtime.engine_service
+Restart=on-failure
+RestartSec=2
+KillMode=mixed
+TimeoutStopSec=12
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/pianobox/recordings
+
+[Install]
+WantedBy=multi-user.target
