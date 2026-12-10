@@ -161,13 +161,20 @@ def initialize_revisions(db):
         );
         INSERT OR IGNORE INTO resource_revisions(scope) VALUES ('resources'), ('imports');
     """)
+    # Drop triggers from older releases before recreating them below: with
+    # IF NOT EXISTS, upgraded databases would keep stale definitions forever.
+    stale = [row[0] for row in db.execute("SELECT name FROM sqlite_master WHERE type='trigger'")
+             if row[0].startswith(("library_counts_", "revision_"))]
+    for name in stale:
+        quoted = name.replace('"', '""')
+        db.execute(f'DROP TRIGGER IF EXISTS "{quoted}"')
     archive_counts = (
         "(SELECT count(*) FROM json_each(entries) WHERE coalesce(json_extract(value,'$.error'),'')='')"
     )
     archive_count_update = f"SET playable={archive_counts}, invalid=json_array_length(entries)-{archive_counts}"
-    db.execute(f"CREATE TRIGGER IF NOT EXISTS library_counts_insert AFTER INSERT ON libraries "
+    db.execute(f"CREATE TRIGGER library_counts_insert AFTER INSERT ON libraries "
                f"BEGIN UPDATE libraries {archive_count_update} WHERE id=new.id; END")
-    db.execute(f"CREATE TRIGGER IF NOT EXISTS library_counts_update AFTER UPDATE OF entries ON libraries "
+    db.execute(f"CREATE TRIGGER library_counts_update AFTER UPDATE OF entries ON libraries "
                f"BEGIN UPDATE libraries {archive_count_update} WHERE id=new.id; END")
 
     engine_update = "UPDATE engine_revision SET revision=revision+1;"
@@ -175,7 +182,7 @@ def initialize_revisions(db):
     import_update = "UPDATE resource_revisions SET revision=revision+1 WHERE scope='imports';"
 
     def trigger(table, event, scope, body, condition=""):
-        db.execute(f"CREATE TRIGGER IF NOT EXISTS revision_{table}_{event}_{scope} "
+        db.execute(f"CREATE TRIGGER revision_{table}_{event}_{scope} "
                    f"AFTER {event} ON {table} {condition} BEGIN {body} END")
 
     def changed(columns):

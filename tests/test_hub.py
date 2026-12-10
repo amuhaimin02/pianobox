@@ -3115,6 +3115,43 @@ class HubTest(unittest.TestCase):
         self.assertEqual(self.client.patch("/pitch", json={"transpose": 3}).status_code, 200)
         self.assertEqual(json.loads(state.SNAPSHOT.read_text())["pitch"], {"transpose": 3, "octave_shift": 0})
 
+    def test_initialize_replaces_stale_revision_triggers(self):
+        with state.database() as db:
+            expected = {name: sql for name, sql in db.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
+                if name.startswith(("library_counts_", "revision_"))}
+        self.assertIn("revision_settings_update_engine", expected)
+        with closing(state.connect()) as db, db:
+            for name, sql in expected.items():
+                event, table = re.search(
+                    r"AFTER\s+(\w+)(?:\s+OF\s+\w+)?\s+ON\s+(\w+)", sql).groups()
+                db.execute(f'DROP TRIGGER "{name}"')
+                db.execute(f'CREATE TRIGGER "{name}" AFTER {event} ON {table} '
+                           "WHEN 0 BEGIN SELECT 1; END")
+            db.execute('CREATE TRIGGER "revision_obsolete" AFTER UPDATE ON settings '
+                       "WHEN 0 BEGIN SELECT 1; END")
+            state.save_settings(db, state.settings(db) | {"power": {"sleep_minutes": 30}})
+        self.assertEqual(json.loads(state.SNAPSHOT.read_text())["power"],
+                         {"sleep_minutes": 0})
+        state.initialize()
+        with state.database() as db:
+            restored = {name: sql for name, sql in db.execute(
+                "SELECT name, sql FROM sqlite_master WHERE type='trigger'").fetchall()
+                if name.startswith(("library_counts_", "revision_"))}
+            resources = db.execute(
+                "SELECT revision FROM resource_revisions WHERE scope='resources'").fetchone()[0]
+        self.assertEqual(restored, expected)
+        self.assertEqual(json.loads(state.SNAPSHOT.read_text())["power"],
+                         {"sleep_minutes": 30})
+        response = self.client.patch("/settings/power", json={"sleep_minutes": 15})
+        self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+        self.assertEqual(json.loads(state.SNAPSHOT.read_text())["power"],
+                         {"sleep_minutes": 15})
+        with state.database() as db:
+            self.assertGreater(db.execute(
+                "SELECT revision FROM resource_revisions WHERE scope='resources'"
+            ).fetchone()[0], resources)
+
     def test_worker_recovers_an_interrupted_recording_removal(self):
         token = self.write_recording()
         recordings.sync_recordings()
