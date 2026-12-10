@@ -219,9 +219,9 @@ support is unavailable, with the controls disabled.
   remembered device list with **Remove pairing**. Bluetooth audio is for
   playback and adds latency.
 - **PianoBox MIDI** is the BLE MIDI service available while Bluetooth is on.
-  It is not started when BlueZ has no Bluetooth adapter, so an unavailable
-  adapter does not retry in the background. The two-minute pairing window
-  covers both services. A MIDI app can
+  It is not started when Bluetooth support was disabled at install or when
+  BlueZ has no Bluetooth adapter, so an unavailable adapter does not retry in
+  the background. The two-minute pairing window covers both services. A MIDI app can
   receive physical USB piano keys and pedals, send MIDI to play the active
   sound, or use both directions. Local USB sound is muted while an app receives
   the piano's MIDI. Outbound MIDI uses the physical keys. App input uses the

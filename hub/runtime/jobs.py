@@ -94,6 +94,11 @@ def update(job, message=None, *, status=None, received=None, size=None, name=Non
 
 
 def claim():
+    # The worker polls for work twice a second. Start with a read-only probe so
+    # an idle queue does not hold the database's write lock or open a writer.
+    with database() as db:
+        if db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone() is None:
+            return None
     with database(write=True) as db:
         job = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created, rowid LIMIT 1").fetchone()
         if job:

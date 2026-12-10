@@ -41,6 +41,8 @@ using sound::int_member;
 using sound::parse_kind;
 constexpr float LimiterCeiling = -1.0f;
 constexpr float LimiterRelease = 0.01f;
+// Housekeeping can wait; a command still wakes poll() immediately.
+constexpr int ControlPollMilliseconds = 100;
 static volatile std::sig_atomic_t running = 1;
 
 float percent_gain(int percent) {
@@ -143,7 +145,7 @@ public:
     template<class Handler>
     void serve(Handler handler) {
         pollfd descriptor{listener_, POLLIN, 0};
-        if (poll(&descriptor, 1, 25) < 1)
+        if (poll(&descriptor, 1, ControlPollMilliseconds) < 1)
             return;
         int client = accept4(listener_, nullptr, nullptr, SOCK_CLOEXEC);
         if (client < 0)

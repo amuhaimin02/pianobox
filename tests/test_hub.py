@@ -104,6 +104,7 @@ class HubTest(unittest.TestCase):
         state.initialize()
         auth.reset_attempts()
         metronome.reset_taps()
+        engine_service.OUTPUTS.update(at=0.0, value=None)
         self.client = app.create_app().test_client()
 
     def initialize_upload(self, data, name="Grand.zip"):
@@ -1494,6 +1495,38 @@ class HubTest(unittest.TestCase):
                 "buffer": 1024, "periods": 4,
                 "polyphony": performance.DEFAULT_POLYPHONY})
             capabilities.assert_not_called()
+
+    def test_engine_service_caches_output_enumeration(self):
+        output = "card 0: Test [Test Device], device 0: USB Audio [USB Audio]\n"
+        result = subprocess.CompletedProcess(["aplay", "-l"], 0, stdout=output, stderr="")
+        with patch.object(engine_service.subprocess, "run", return_value=result) as run:
+            first = engine_service.playback_outputs(refresh=True)
+            second = engine_service.playback_outputs()
+        run.assert_called_once()
+        self.assertEqual(first, [{"id": "hw:CARD=Test,DEV=0",
+                                  "name": "Test Device · USB Audio [USB Audio]", "hdmi": False}])
+        self.assertEqual(second, first)
+
+    def test_engine_service_honours_bluetooth_install_choice(self):
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("PIANOBOX_BLUETOOTH", None)
+            self.assertTrue(engine_service.bluetooth_enabled())
+        with patch.dict(os.environ, {"PIANOBOX_BLUETOOTH": "0"}):
+            self.assertFalse(engine_service.bluetooth_enabled())
+        with patch.dict(os.environ, {"PIANOBOX_BLUETOOTH": "1"}):
+            self.assertTrue(engine_service.bluetooth_enabled())
+
+    def test_empty_job_queue_does_not_open_the_database_for_writing(self):
+        writes = []
+        database = jobs.database
+
+        def record(*, write=False):
+            writes.append(write)
+            return database(write=write)
+
+        with patch.object(jobs, "database", side_effect=record):
+            self.assertIsNone(jobs.claim())
+        self.assertEqual(writes, [False])
 
     def test_missing_controls_use_defaults(self):
         with state.database(write=True) as db:

@@ -9,6 +9,7 @@ SupplementaryGroups=audio
 Environment=PYTHONPATH=/opt/pianobox/current/hub
 Environment=PYTHONDONTWRITEBYTECODE=1
 Environment=JACK_NO_AUDIO_RESERVATION=1
+EnvironmentFile=-/etc/pianobox/install.conf
 RuntimeDirectory=pianobox-engine
 RuntimeDirectoryMode=0750
 UMask=0027

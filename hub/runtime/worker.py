@@ -25,6 +25,7 @@ from . import tracks as track_library
 
 LIMITER_CEILING = -1.0
 DOWNLOAD_CHUNK = 1024 * 1024
+MAINTENANCE_SECONDS = 1.0
 FFMPEG = shutil.which("ffmpeg")
 LOG = logging.getLogger(__name__)
 
@@ -495,7 +496,7 @@ def maintain_recordings_and_snapshot():
             recording_library.sync_recordings()
         except Exception:
             LOG.exception("Could not reconcile PianoBox state.")
-        time.sleep(0.5)
+        time.sleep(MAINTENANCE_SECONDS)
 
 
 def main():

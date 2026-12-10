@@ -9,6 +9,7 @@ from . import actions, bluetooth, metronome, pitch, state, tracks, volumes
 from .controls import ACTION_BY_CODE
 
 VOLUME_STEP = 5
+POLL_SECONDS = 0.1
 LOG = logging.getLogger(__name__)
 
 
@@ -372,7 +373,7 @@ def run():
         except Exception:
             LOG.exception("A control shortcut could not be applied.")
             time.sleep(0.25)
-        time.sleep(0.04)
+        time.sleep(POLL_SECONDS)
 
 
 def start():

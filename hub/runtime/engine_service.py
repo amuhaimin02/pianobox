@@ -20,6 +20,8 @@ JACK = "pianobox"
 ALSA_DEVICE = re.compile(r"^card \d+: (\S+) \[(.+?)\], device (\d+): (.+)$")
 RUNNING = True
 RECOMMENDATIONS = {}
+OUTPUT_CACHE_SECONDS = 5.0
+OUTPUTS = {"at": 0.0, "value": None}
 
 
 def parse_bluealsa_pcms(text):
@@ -133,7 +135,17 @@ def stop_requested(*_):
     RUNNING = False
 
 
-def playback_outputs():
+def playback_outputs(*, refresh=False):
+    """Enumerate ALSA outputs, reusing the list for five seconds.
+
+    aplay is a subprocess, so probing it every loop kept a full process spawn
+    alive on an otherwise idle box. A plugged-in interface still appears within
+    the cache window.
+    """
+    now = time.monotonic()
+    cached = OUTPUTS["value"]
+    if not refresh and cached is not None and now - OUTPUTS["at"] < OUTPUT_CACHE_SECONDS:
+        return cached
     result = subprocess.run(["aplay", "-l"], capture_output=True, text=True,
                             timeout=3, env=os.environ | {"LC_ALL": "C"})
     outputs = []
@@ -143,7 +155,13 @@ def playback_outputs():
             card, name, number, label = match.groups()
             outputs.append({"id": f"hw:CARD={card},DEV={number}", "name": f"{name} · {label}",
                             "hdmi": "HDMI" in label.upper()})
+    OUTPUTS.update(at=now, value=outputs)
     return outputs
+
+
+def bluetooth_enabled():
+    """Honour the installer's choice; a missing value means enabled."""
+    return os.environ.get("PIANOBOX_BLUETOOTH", "1") != "0"
 
 
 def default_output(outputs):
@@ -223,6 +241,7 @@ def main():
     bt_available = False
     status = None
     dummy = os.environ.get("PIANOBOX_TEST_DUMMY") == "1"
+    configured = bluetooth_enabled()
     try:
         while RUNNING:
             outputs = ([{"id": "dummy", "name": "JACK dummy", "hdmi": False}]
@@ -292,7 +311,7 @@ def main():
                                               env=env)
             audio_online = bool(jack and jack.poll() is None
                                 and engine and engine.poll() is None)
-            if audio_online and midi_bridge is None and now >= midi_probe_at:
+            if audio_online and configured and midi_bridge is None and now >= midi_probe_at:
                 # The native probe supplies a simulated BlueZ bus for dummy mode.
                 midi_available = dummy or bluetooth.adapter_available()
                 midi_probe_at = now + 5
@@ -306,6 +325,8 @@ def main():
                 midi_status_path.unlink(missing_ok=True)
             if not audio_online:
                 midi_error = "Waiting for audio."
+            elif not configured:
+                midi_error = "Bluetooth is off."
             elif midi_available and midi_bridge is None and now >= midi_retry_at:
                 midi_status_path.unlink(missing_ok=True)
                 try:
@@ -318,6 +339,13 @@ def main():
                 midi_error = "Bluetooth MIDI stopped. Retrying."
             if dummy:
                 bt_pcms, bt_probe_error, bt_available = [], "Bluetooth audio is disabled in test mode.", False
+                bt_bridge_error = ""
+            elif not configured:
+                if bridge is not None:
+                    stop(bridge)
+                    bridge = None
+                    bridge_device = None
+                bt_pcms, bt_probe_error, bt_available = [], "", False
                 bt_bridge_error = ""
             elif not audio_online:
                 if bridge is not None:

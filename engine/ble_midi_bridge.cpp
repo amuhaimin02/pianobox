@@ -31,6 +31,12 @@ constexpr char CharacteristicPath[] = "/org/pianobox/midi/service/io";
 constexpr char DiscoveryPath[] = "/org/pianobox/midi_discovery";
 constexpr char ReconnectPath[] = "/org/pianobox/midi_reconnect";
 
+// A connected client needs a tight poll for BLE MIDI jitter. Advertising on
+// its own does not, so idle bridges tick once a second instead of 250 times.
+constexpr guint ConnectedTickMilliseconds = 4;
+constexpr guint IdleTickMilliseconds = 1000;
+constexpr gint64 AdapterRefreshMicroseconds = 1000000;
+
 constexpr char ObjectsXml[] = R"(
 <node>
   <interface name="org.freedesktop.DBus.ObjectManager">
@@ -315,12 +321,10 @@ public:
         };
         const auto term = g_unix_signal_add(SIGTERM, stop, this);
         const auto interrupt = g_unix_signal_add(SIGINT, stop, this);
-        const auto tick = g_timeout_add(4, [](void* data) -> gboolean {
-            static_cast<Bridge*>(data)->tick();
-            return G_SOURCE_CONTINUE;
-        }, this);
+        schedule_tick();
         g_main_loop_run(loop);
-        g_source_remove(tick);
+        if (tick_)
+            g_source_remove(tick_);
         g_source_remove(term);
         g_source_remove(interrupt);
         close_peer();
@@ -421,6 +425,7 @@ private:
         fd = sockets[0];
         if (!write)
             payload_size_ = std::clamp<unsigned>(mtu, 23, 515) - 3;
+        schedule_tick();
         g_dbus_method_invocation_return_value_with_unix_fd_list(
             reply, g_variant_new("(hq)", 0, mtu), descriptors);
     }
@@ -594,6 +599,27 @@ private:
         }
     }
 
+    bool active() const { return write_fd_ >= 0 || notify_fd_ >= 0; }
+
+    bool schedule_tick() {
+        const bool fast = active();
+        if (tick_ && fast == fast_tick_)
+            return false;
+        if (tick_)
+            g_source_remove(tick_);
+        fast_tick_ = fast;
+        tick_ = g_timeout_add(fast ? ConnectedTickMilliseconds : IdleTickMilliseconds,
+                              tick_callback, this);
+        return tick_ != 0;
+    }
+
+    static gboolean tick_callback(void* data) {
+        auto& self = *static_cast<Bridge*>(data);
+        self.tick();
+        // A changed connection state replaces this source with a new interval.
+        return self.schedule_tick() ? G_SOURCE_REMOVE : G_SOURCE_CONTINUE;
+    }
+
     void tick() {
         if (midi_.down) {
             g_main_loop_quit(loop_);
@@ -612,7 +638,7 @@ private:
         send_pending();
         const auto now = g_get_monotonic_time();
         if (now >= next_update_) {
-            next_update_ = now + 125000;
+            next_update_ = now + AdapterRefreshMicroseconds;
             update_adapter();
         }
     }
@@ -649,7 +675,8 @@ private:
     std::uint64_t last_incoming_{};
     int write_fd_{-1}, notify_fd_{-1};
     unsigned payload_size_{20};
-    bool registered_{}, pending_{};
+    guint tick_{};
+    bool registered_{}, pending_{}, fast_tick_{};
 };
 }
 
