@@ -228,6 +228,9 @@ progress {
 progress::-webkit-progress-bar { border-radius: inherit; background: var(--control-line); }
 progress::-webkit-progress-value { border-radius: inherit; background: var(--accent); }
 progress::-moz-progress-bar { border-radius: inherit; background: var(--accent); }
+.progress-container {
+  padding: 1rem; border-radius: var(--radius); background: var(--surface-hover);
+}
 label { display: grid; gap: .3rem; }
 fieldset {
   min-width: 0; padding: .8rem; border: 0; border-radius: var(--radius);

@@ -141,7 +141,7 @@
 </script>
 
 {#if jobs.data?.jobs.length}
-  <section class="imports" aria-label="Active imports">
+  <section class="progress-container" aria-label="Active imports">
     <ul class="imports-list">
       {#each jobs.data.jobs as job (job.id)}
         <li class="import">
@@ -188,7 +188,7 @@
         {/if}
         <small>If an upload stops, start it again.</small>
         {#if busy && file}
-          <div class="stack upload-progress">
+          <div class="stack progress-container">
             <small>Uploading {transferProgress(uploaded, file.size)}</small>
             <progress max={file.size} value={uploaded} aria-label="Upload progress"></progress>
           </div>
@@ -219,11 +219,6 @@
 </Modal>
 
 <style>
-.imports, .upload-progress {
-  padding: 1rem;
-  border-radius: var(--radius);
-  background: var(--surface-hover);
-}
 .imports-list {
   display: grid; gap: 1rem;
   margin: 0; padding: 0; list-style: none;

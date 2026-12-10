@@ -625,12 +625,14 @@
       {:else if downloadError}
         <p class="error" role="status">{downloadError}</p>
       {:else if download}
-        <p class="muted" role="status">
-          {download.message || 'Preparing…'}{#if !download.ready}{' · '}{download.progress}%{/if}
-        </p>
-        {#if !download.ready && (download.format === 'wav' || download.progress < 95)}
-          <progress max="100" value={download.progress} aria-label="Preparing download"></progress>
-        {/if}
+        <div class="stack progress-container">
+          <p class="muted" role="status">
+            {download.message || 'Preparing…'}{#if !download.ready}{' · '}{download.progress}%{/if}
+          </p>
+          {#if !download.ready && (download.format === 'wav' || download.progress < 95)}
+            <progress max="100" value={download.progress} aria-label="Preparing download"></progress>
+          {/if}
+        </div>
         {#if download.ready}
           <a class="button-link primary" href={'/api/recordings/downloads/' + download.id + '/file'}>
             <Download class="button-icon" aria-hidden="true" />
@@ -638,7 +640,9 @@
           </a>
         {/if}
       {:else}
-        <p class="muted" role="status">Starting…</p>
+        <div class="progress-container">
+          <p class="muted" role="status">Starting…</p>
+        </div>
       {/if}
       <DialogActions>
         {#if !downloadChoosing && downloadError}
