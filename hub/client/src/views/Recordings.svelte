@@ -567,7 +567,7 @@
   <Modal bind:open title="Edit recording" {busy}>
     {#if draft}
       <form class="stack" onsubmit={(event) => { event.preventDefault(); void save() }}>
-        <label>Name<input bind:value={draft.name} maxlength="120" required data-autofocus></label>
+        <label>Name<input bind:value={draft.name} maxlength="120" required></label>
         <PickerField label="Sound" value={soundKey} options={soundOptions}
                      placeholder="Choose an instrument or preset" noun="sound"
                      emptyMessage="No instruments or presets match your search."

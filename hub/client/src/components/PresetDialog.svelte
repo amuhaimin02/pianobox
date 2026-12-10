@@ -97,7 +97,7 @@
 
 <Modal bind:open title={editing ? 'Edit preset' : 'Add preset'} {busy}>
   <form class="stack" onsubmit={(event) => { event.preventDefault(); void save() }}>
-    <label>Name<input bind:value={name} maxlength="120" required data-autofocus></label>
+    <label>Name<input bind:value={name} maxlength="120" required></label>
     <div class="dialog-tabs preset-tabs" role="tablist" aria-label="Preset layers"
          tabindex="-1" onkeydown={tabKey}>
       {#each names as slot (slot)}

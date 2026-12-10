@@ -188,7 +188,7 @@
 <Modal bind:open title={editing ? 'Edit instrument' : 'Add instrument'} {busy}>
   {#if available.length || editing}
     <form class="stack" onsubmit={(event) => { event.preventDefault(); void save() }}>
-      <label>Name<input bind:value={name} maxlength="120" required data-autofocus></label>
+      <label>Name<input bind:value={name} maxlength="120" required></label>
       <PickerField label="Sample archive" value={library} options={archiveOptions}
                    disabled={suggesting} noun="sample archive"
                    emptyMessage="No sample archives match your search."
