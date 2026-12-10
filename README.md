@@ -46,13 +46,25 @@ address in your browser.
 
 ## Install
 
-From the PianoBox folder on the Linux box, run:
+Clone the repository onto the Linux box:
+
+```sh
+git clone https://github.com/amuhaimin02/pianobox.git
+cd pianobox
+```
+
+If `git` is not installed, add it first (`sudo apt update && sudo apt install
+git` on Debian, Ubuntu, or Raspberry Pi OS). The installer needs internet access
+to download its build dependencies.
+
+Then start the installer from the repository folder:
 
 ```sh
 sudo ./install.sh
 ```
 
-Or run this from another computer with SSH access to the box:
+To install on the box from another computer with SSH access to it, clone the
+repository on that computer and run:
 
 ```sh
 ./deploy.sh user@host
@@ -125,8 +137,9 @@ keys feel the same under your fingers.
 
 ## Update or remove PianoBox
 
-Rerun the install or deploy command to update. The installer reuses your
-choices and caches build dependencies. Run `sudo ./install.sh --help` for
+To update, pull the latest version in the repository folder, then rerun the
+installer (or `./deploy.sh user@host` from your computer). The installer reuses
+your choices and caches build dependencies. Run `sudo ./install.sh --help` for
 options such as `--port 8080`, `--no-bluetooth`, and `--pin`.
 
 To remove PianoBox and keep your data:
