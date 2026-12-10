@@ -19,6 +19,7 @@ export interface RecordingPlayback {
 export interface HeldKey { key: number; velocity: number }
 export interface GeneralSettings { keyboard: boolean; chords: boolean; cues: boolean }
 export interface SetupState { complete: boolean }
+export interface PowerSettings { sleep_minutes: number }
 export interface SystemInfo {
   version: string; hostname: string; model: string; os: string; kernel: string
   uptime: number; addresses: string[]; control: boolean
@@ -54,6 +55,7 @@ export interface Status {
   available: boolean; message?: string; error?: string; midi_input?: string; midi?: string
   output?: string; volumes: Volumes; pitch?: PitchSettings; general?: GeneralSettings
   setup?: SetupState
+  sleeping?: boolean
   revisions?: Record<string, number>
   active: number; active_kind: Kind; pending: number; pending_kind: Kind
   busy?: boolean; waiting?: boolean; metronome: boolean; metronome_beat?: number

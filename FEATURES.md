@@ -172,7 +172,8 @@ recording** stops and drops the take after confirmation.
   WAV and MP3 are prepared offline using the saved sound for takes up to two
   hours. The progress dialog stops preparation when closed. The audio file
   contains the take's instrument or preset, with its current sound settings
-  and the limiter. Backing tracks and the metronome are excluded.
+  and the limiter; the Hub's master and source volumes are not applied.
+  Backing tracks and the metronome are excluded.
 
 ## Metronome
 
@@ -233,7 +234,7 @@ support is unavailable, with the controls disabled.
 | --- | --- |
 | **Setup guide** | Reopens the first-run guide for audio, MIDI, first sound, and the keyboard test. Saved device and sound choices are kept. |
 | **General** | Theme, separate Home keyboard and chord switches, and confirmation sounds (cues). Turning off both Home displays stops held-key updates to the browser. |
-| **Devices** | `output` is the selected audio device ID from `outputs`. PianoBox waits for a disconnected selected device. `midi_input` is the selected MIDI input label. `performance` stores audio buffer, buffering safety, and notes-at-once settings, shown inline on the card. Auto follows output capabilities with a fallback of 512 frames and three periods. Default polyphony is 32 on Raspberry Pi 4, Pi 400, and Compute Module 4, and 64 elsewhere. Output, buffer, or period changes restart the engine. Polyphony changes reload the active sound. The audio dropout (underrun) count resets when performance settings change. |
+| **Devices** | `output` is the selected audio device ID from `outputs`. PianoBox waits for a disconnected selected device. `midi_input` is the selected MIDI input label. `performance` stores audio buffer, buffering safety, and notes-at-once settings, shown inline on the card. Auto follows output capabilities with a fallback of 512 frames and three periods. Default polyphony is 32 on Raspberry Pi 4, Pi 400, and Compute Module 4, and 64 elsewhere. Output, buffer, or period changes restart the engine. Polyphony changes reload the active sound. The audio dropout (underrun) count resets when performance settings change. `power.sleep_minutes` is the idle audio sleep timeout, shown as **Idle power**. |
 | **Controls** | `controls` holds hold-keys assignments, shortcut assignments, and pedal functions. There are no assignments by default. A shortcut can have multiple inputs, and each input belongs to one assignment. Hold the **Hold keys** inputs for note shortcuts. They still play normally, and the action key's note is suppressed during the gesture. Pedal shortcuts trigger directly. The three pedal inputs (CC67, CC66, CC64) can each be mapped to una corda, sostenuto, or sustain. |
 | **Calibration** | `velocity` stores the mode, separate white and black key curves, and the **Bass–treble response** amount. Drag the Soft, Medium, and Hard points or use **Auto-calibrate** to collect both colours over three rounds and review the averages before applying. Turning Calibration off bypasses the curves and the bass–treble adjustment while preserving both settings. |
 | **System** | Version, computer name, model, OS, kernel, uptime, and clickable network addresses. When a Hub PIN is set, an **Access** card offers **Log out**. **Restart services**, **Restart computer**, and **Shut down computer** require confirmation. |
@@ -259,6 +260,17 @@ starting a test playback stream before JACK.
 The installed engine starts JACK with realtime scheduling for ALSA playback.
 The systemd unit grants a realtime priority limit of 20. The standalone
 JACK dummy probe uses normal scheduling so it can run as an ordinary user.
+
+**Idle audio sleep** is off by default. Choose 15 minutes, 30 minutes, 1 hour,
+or 2 hours on **Settings → Devices**. After that long without notes, pedals,
+track or recording playback, the metronome, Bluetooth audio, or a connected
+Bluetooth MIDI app, the engine stops JACK and releases the audio interface so a
+USB device can power down. A USB MIDI note or pedal, a new Bluetooth audio
+stream, or a Hub action wakes it. The Hub shows an **Audio is sleeping** strip
+with a **Wake** button. The first MIDI event that wakes the box may not sound.
+A Bluetooth MIDI app cannot wake a sleeping box, so connect it before the timer
+runs out or wake the box from the Hub. Sleeping clears the Auto-record buffer
+and forgets the loaded track or recording position.
 
 ## Shared Hub interactions and state
 

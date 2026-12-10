@@ -412,6 +412,7 @@ export function demoApi() {
     output: 'usb', midi_input: inputs[0], general: { keyboard: true, chords: true, cues: true },
     setup: { complete: true }, // Set false to preview first-run setup.
     performance: { buffer: 0, periods: 0, polyphony: 128 },
+    power: { sleep_minutes: 0 },
     controls: {
       hotkey: [{ kind: 'key', value: 21 }],
       actions: {
@@ -658,6 +659,7 @@ export function demoApi() {
     }
     if (path === '/settings/devices') return { output: settings.output, midi_input: settings.midi_input, inputs, outputs: output }
     if (path === '/settings/general') return settings.general
+    if (path === '/settings/power') return { power: settings.power, sleep_minutes: [0, 15, 30, 60, 120] }
     if (path === '/settings/performance') return {
       performance: settings.performance, recommended: { buffer: 256, periods: 2 },
       resolved: { buffer: settings.performance.buffer || 256, periods: settings.performance.periods || 2 },
@@ -845,7 +847,12 @@ export function demoApi() {
       return newGainJob(item?.name ?? 'Instrument', { instrument: Number(gain[1]) })
     }
     if (path === '/panic') { keys = []; return { ok: true } }
+    if (path === '/audio/wake') return { awake: true }
     if (path === '/setup') { Object.assign(settings.setup, data); return settings.setup }
+    if (path === '/settings/power') {
+      Object.assign(settings.power, data)
+      return { power: settings.power, sleep_minutes: [0, 15, 30, 60, 120] }
+    }
     if (path === '/system/restart' || path === '/system/reboot' || path === '/system/shutdown') {
       return { ok: true }
     }

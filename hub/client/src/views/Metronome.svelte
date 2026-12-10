@@ -336,15 +336,17 @@
     {#if data.data}
       <Card class="click-settings" title="Metronome settings">
         <div class="click-fields">
-          <NumberStepper label="Beats per bar" value={beats}
-                         min={beatLimits[0]} max={beatLimits[1]}
-                         onchange={changeBeats} />
+          <div class="beats-field">
+            <NumberStepper label="Beats per bar" value={beats}
+                           min={beatLimits[0]} max={beatLimits[1]}
+                           onchange={changeBeats} />
+            <p class="card-note">Set 0 for a plain click with no accent.</p>
+          </div>
           <PickerField label="Sound" value={sound} options={soundOptions}
                        title="Click sound" noun="sound"
                        description="Search the click sounds."
                        onchange={changeSound} />
         </div>
-        <p class="card-note">Set 0 for a plain click with no accent.</p>
       </Card>
     {/if}
   </div>
@@ -408,6 +410,7 @@
 .metronome-transport :global(svg) { width: 1.15rem; height: 1.15rem; stroke-width: 2; }
 :global(.click-settings) { display: grid; gap: 1rem; align-content: start; }
 .click-fields { display: grid; gap: 1rem; }
+.beats-field { display: grid; gap: .3rem; }
 
 @media (max-width: 700px) {
     :global(.metronome-card),

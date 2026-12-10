@@ -73,6 +73,10 @@ int render_recording(const fs::path& state, const fs::path& recording,
         }
         const auto polyphony = static_cast<unsigned>(std::clamp(
             int_member(member(config.get(), "performance"), "polyphony", 64), 1, 512));
+        // Offline exports use a fixed reference mix: the take's instrument or
+        // preset pre-gain is included, while master, live-instrument, and the
+        // other mixer volumes do not affect the file. The download must not
+        // change when the monitoring volumes change.
         auto performance = sound::load_performance(spec, samples_root, Rate, Block, polyphony);
         VelocityResponse response;
         sound::read_velocity_response(member(config.get(), "velocity"), response);

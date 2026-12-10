@@ -184,6 +184,66 @@ void test_auto_record_window() {
     assert(seconds == 30.0);
 }
 
+void test_auto_record_held_state() {
+    constexpr auto Save = 472ull * Rate; // 7m52s
+    // A note that never receives its note-off is closed at the window end.
+    {
+        Recorder recorder(Rate);
+        recorder.note_on(0, 60, 80, 0, 60);
+        const auto events = recorder.auto_record_window(120, Save);
+        assert(events.size() == 2);
+        assert(events.front().status == 0x90 && events.front().frame == 0);
+        assert(events.back().status == 0x80 && events.back().frame == 120ull * Rate);
+    }
+    // A stuck sustain pedal is capped the same way.
+    {
+        Recorder recorder(Rate);
+        recorder.control(0, 64, 127, 0);
+        const auto events = recorder.auto_record_window(120, Save);
+        assert(events.size() == 2);
+        assert(events.back().status == 0xb0 && events.back().data1 == 64 &&
+               events.back().data2 == 0 && events.back().frame == 120ull * Rate);
+    }
+    // Released playing keeps its real length.
+    {
+        Recorder recorder(Rate);
+        recorder.note_on(0, 60, 80, 0, 60);
+        recorder.note_off(0, 60, 0, Rate, 60);
+        const auto events = recorder.auto_record_window(120, Save);
+        assert(events.size() == 2);
+        assert(events.back().frame == Rate);
+    }
+    // A note pressed after the window has already started still caps at 2 min.
+    {
+        Recorder recorder(Rate);
+        recorder.note_on(0, 60, 80, 300ull * Rate, 60);
+        const auto events = recorder.auto_record_window(120, Save);
+        assert(events.size() == 2);
+        assert(events.back().frame == 120ull * Rate);
+    }
+    // Saving right after pressing keeps the short, real length.
+    {
+        Recorder recorder(Rate);
+        recorder.note_on(0, 60, 80, 470ull * Rate, 60);
+        const auto events = recorder.auto_record_window(120, Save);
+        assert(events.size() == 2);
+        assert(events.back().frame == 2ull * Rate);
+    }
+    // Music that ends in a stuck pedal keeps the playing and drops the silence.
+    {
+        Recorder recorder(Rate);
+        recorder.note_on(0, 60, 80, 0, 60);
+        recorder.note_off(0, 60, 0, Rate, 60);
+        recorder.note_on(0, 64, 80, 60ull * Rate, 64);
+        recorder.note_off(0, 64, 0, 61ull * Rate, 64);
+        recorder.control(0, 64, 127, 61ull * Rate);
+        const auto events = recorder.auto_record_window(120, Save);
+        assert(events.size() == 6);
+        assert(events.back().status == 0xb0 && events.back().data1 == 64 &&
+               events.back().data2 == 0 && events.back().frame == 120ull * Rate);
+    }
+}
+
 } // namespace
 
 int main(int argc, char** argv) {
@@ -193,4 +253,5 @@ int main(int argc, char** argv) {
     test_recording_marks();
     test_auto_record_wrap();
     test_auto_record_window();
+    test_auto_record_held_state();
 }

@@ -13,6 +13,7 @@ from pathlib import Path
 
 from . import general as general_settings
 from . import pitch
+from . import power as power_settings
 from . import setup as setup_settings
 from . import tracks as track_settings
 from . import velocity
@@ -24,7 +25,8 @@ from .performance import defaults as default_performance, normalize as normalize
 LOG = logging.getLogger(__name__)
 
 ENGINE_SETTINGS = ("output", "midi_input", "selection", "volumes", "pitch",
-                   "controls", "performance", "velocity", "metronome", "tracks")
+                   "controls", "performance", "velocity", "metronome", "tracks",
+                   "power")
 
 STATE = Path(os.environ.get("PIANOBOX_STATE", "/var/lib/pianobox"))
 RUNTIME = Path(os.environ.get("PIANOBOX_RUNTIME", "/run/pianobox-engine"))
@@ -46,6 +48,7 @@ DEFAULTS = {
     "velocity": velocity.defaults(),
     "metronome": default_metronome(),
     "tracks": track_settings.defaults(),
+    "power": power_settings.defaults(),
     "general": general_settings.defaults(),
     "setup": setup_settings.defaults(),
 }
@@ -285,6 +288,7 @@ def settings(db):
     values["velocity"] = velocity.normalize(values.get("velocity"))
     values["metronome"] = normalize_metronome(values.get("metronome"))
     values["tracks"] = track_settings.normalize(values.get("tracks"))
+    values["power"] = power_settings.normalize(values.get("power"))
     values["general"] = general_settings.normalize(values.get("general"))
     values["setup"] = setup_settings.normalize(values.get("setup"))
     return values
@@ -427,6 +431,31 @@ class EngineReplyError(ValueError):
     """A connected engine returned a malformed or oversized reply."""
 
 
+def engine_online():
+    """True while the engine process is listening on its control socket."""
+    return (RUNTIME / "control.sock").exists()
+
+
+def wake_audio():
+    """Leave idle sleep, if the engine service is waiting for a wake request."""
+    path = RUNTIME / "wake.sock"
+    if not path.exists():
+        return engine_online()
+    try:
+        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+            connection.settimeout(1)
+            connection.connect(str(path))
+            connection.sendall(b"wake\n")
+    except OSError:
+        pass
+    deadline = time.monotonic() + 5.0
+    while time.monotonic() < deadline:
+        if engine_online():
+            return True
+        time.sleep(0.05)
+    return False
+
+
 def engine(command, **arguments):
     limit = 32 * 1024 * 1024 if command == "auto-record-events" else 65536
     with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
@@ -454,6 +483,14 @@ def empty_track_status():
             "speed": track_settings.DEFAULT_SPEED, "a": None, "b": None, "error": ""}
 
 
+def offline_engine_status(runtime_state):
+    return runtime_state | {"available": False, "active": 0, "active_kind": "",
+                            "pending": 0, "pending_kind": "", "metronome": False,
+                            "midi_input": runtime_state.get("midi_input", ""),
+                            "inputs": runtime_state.get("inputs", []),
+                            "track": empty_track_status()}
+
+
 def engine_status():
     started = time.monotonic()
     try:
@@ -463,6 +500,8 @@ def engine_status():
         runtime_state = {"outputs": [], "output": "",
                          "message": "Audio is starting…"}
     runtime_state = runtime_state | {"outputs": runtime_state.get("outputs", [])}
+    if runtime_state.get("sleeping") and not engine_online():
+        return offline_engine_status(runtime_state)
     try:
         result = runtime_state | engine("status")
         if not isinstance(result.get("track"), dict):
@@ -470,13 +509,10 @@ def engine_status():
         # The engine reads its position and metronome phase while handling the
         # request. Publish when that observation happened so clients can age
         # the value instead of anchoring it at HTTP/SSE delivery time.
-        return result | {"available": True,
+        return result | {"available": True, "sleeping": False,
                          "sampled_at": (started + time.monotonic()) / 2}
     except (OSError, ValueError):
-        return runtime_state | {"available": False, "active": 0, "active_kind": "",
-                                "pending": 0, "pending_kind": "", "metronome": False,
-                                "midi_input": "", "inputs": [],
-                                "track": empty_track_status()}
+        return offline_engine_status(runtime_state)
 
 
 if __name__ == "__main__":

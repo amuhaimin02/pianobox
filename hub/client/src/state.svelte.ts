@@ -115,6 +115,11 @@ export async function refreshStatus(signal?: AbortSignal, polling = false) {
   }
 }
 
+export async function wakeAudio() {
+  const result = await request<{ awake: boolean }>('/audio/wake', { method: 'POST' })
+  if (!result.awake) throw new Error('Audio could not wake. Check the output in Settings.')
+}
+
 export function invalidate() {
   hub.revision++
 }

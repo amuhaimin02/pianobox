@@ -13,6 +13,7 @@ export const STATUS_COPY = {
   disconnected: 'Connection lost. Reconnecting…',
   connecting: 'Starting audio…',
   offline: 'Audio is offline.',
+  sleeping: 'Audio is sleeping.',
   waiting: 'Release keys and pedals to switch sounds.',
   preparing: 'Preparing the sound…',
 } as const

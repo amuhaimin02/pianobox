@@ -10,7 +10,7 @@
   import { router, link, navigate } from './router.svelte.ts'
   import { shouldPromptSetup } from './setup'
   import {
-    hub, inform, problem, useLiveConnection, write,
+    hub, inform, problem, refreshStatus, useLiveConnection, wakeAudio, write,
   } from './state.svelte.ts'
   import { statusStrip } from './status.ts'
 
@@ -19,6 +19,7 @@
   let appbar: HTMLElement | undefined = $state()
   let volumeOpen = $state(false)
   let panicking = $state(false)
+  let waking = $state(false)
   const home = $derived(router.name === 'Home')
   const strip = $derived(statusStrip(hub.disconnected, hub.status))
   const connecting = $derived(!hub.status && !hub.disconnected)
@@ -101,6 +102,19 @@
       panicking = false
     }
   }
+
+  async function wake() {
+    if (waking) return
+    waking = true
+    try {
+      await wakeAudio()
+      await refreshStatus()
+    } catch (error) {
+      problem(error)
+    } finally {
+      waking = false
+    }
+  }
 </script>
 
 <svelte:head><title>{router.title}</title></svelte:head>
@@ -137,6 +151,11 @@
       <div class="status-inner">
         <span class="status-dot" aria-hidden="true"></span>
         <p class="status-text" role="status" aria-live="polite" aria-atomic="true">{strip.text}</p>
+        {#if strip.wake}
+          <button type="button" class="status-link status-button" disabled={waking} onclick={wake}>
+            {waking ? 'Waking…' : 'Wake'}
+          </button>
+        {/if}
         {#if strip.devices}
           <a class="status-link" href="/settings/devices" use:link>Devices</a>
         {/if}
@@ -266,6 +285,11 @@
 }
 .status-link:hover, .status-link:focus-visible { color: var(--ink); }
 .status-link:focus-visible { outline-color: currentColor; }
+.status-button {
+  padding: 0; border: 0; background: none; color: currentColor; cursor: pointer;
+  font-family: inherit;
+}
+.status-button:disabled { cursor: default; opacity: .6; }
 .status-strip.pending {
   background: color-mix(in srgb, var(--accent) 7%, var(--appbar));
   color: var(--muted);

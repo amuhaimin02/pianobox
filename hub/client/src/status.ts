@@ -7,6 +7,7 @@ export interface StatusStrip {
   tone: StatusTone
   text: string
   devices: boolean
+  wake?: boolean
 }
 
 /**
@@ -19,6 +20,9 @@ export function statusStrip(disconnected: boolean, status?: Status): StatusStrip
     return { tone: 'error', text: STATUS_COPY.disconnected, devices: false }
   }
   if (!status) return { tone: 'pending', text: STATUS_COPY.connecting, devices: false }
+  if (status.sleeping) {
+    return { tone: 'pending', text: STATUS_COPY.sleeping, devices: false, wake: true }
+  }
   if (!status.available) {
     return {
       tone: 'error',

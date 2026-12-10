@@ -307,17 +307,19 @@ class Tracker:
         try:
             keys = self.read_keys()
         except (OSError, ValueError):
-            keys = []
+            return False
         self.observe(keys)
+        return True
 
     def run(self):
         while True:
             try:
-                self.poll()
+                online = self.poll()
             except Exception:
                 LOG.exception("Activity tracking could not be updated.")
-                time.sleep(1)
-            time.sleep(POLL_SECONDS)
+                online = False
+            # Do not keep opening the control socket while audio sleeps.
+            time.sleep(POLL_SECONDS if online else 1.0)
 
 
 def read_engine_keys():

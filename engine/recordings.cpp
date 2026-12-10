@@ -365,8 +365,11 @@ std::vector<MidiEvent> Recorder::auto_record_window(double seconds, std::uint64_
         if (events.size() != window->head - window->first)
             continue;
         const auto base = events.front().frame;
-        const auto cap = base + std::uint64_t{MaxRecordingSeconds} * rate_;
-        close_recording_events(events, now, cap);
+        // A held note or pedal is closed at the end of the capture window, not
+        // at the later moment the user saves, so a stuck note cannot stretch
+        // Auto-record past its promised span.
+        const auto window_end = base + span;
+        close_recording_events(events, std::min(now, window_end), window_end);
         for (auto& event : events)
             event.frame -= base;
         return events;

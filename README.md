@@ -179,6 +179,9 @@ the Python suite and the Hub UI. See the
 
 ## Troubleshooting
 
+- **No sound after a long pause.** Audio may be sleeping. Press a key on a USB
+  keyboard, or use **Wake** in the Hub. The timeout is under
+  **Settings → Devices → Idle power**.
 - **No sound or missing keyboard.** Open **Settings → Devices**, check the
   selected output and MIDI input, and reconnect the keyboard if needed.
 - **Audio dropouts.** Check the dropout count in **Settings → Devices** and

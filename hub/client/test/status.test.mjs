@@ -22,6 +22,14 @@ test('the strip waits for the first status payload', () => {
   })
 })
 
+test('a sleeping engine offers a wake action', () => {
+  assert.deepEqual(statusStrip(false, status({
+    available: false, sleeping: true,
+  })), {
+    tone: 'pending', text: 'Audio is sleeping.', devices: false, wake: true,
+  })
+})
+
 test('an unavailable engine shows its message and the Devices link', () => {
   const strip = statusStrip(false, status({
     available: false,

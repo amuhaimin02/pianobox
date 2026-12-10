@@ -10,6 +10,7 @@ from .controls import ACTION_BY_CODE
 
 VOLUME_STEP = 5
 POLL_SECONDS = 0.1
+OFFLINE_SECONDS = 1.0
 LOG = logging.getLogger(__name__)
 
 
@@ -368,11 +369,11 @@ def run():
             reset = False
         except (OSError, ValueError):
             reset = True
-            time.sleep(0.25)
+            time.sleep(OFFLINE_SECONDS)
             continue
         except Exception:
             LOG.exception("A control shortcut could not be applied.")
-            time.sleep(0.25)
+            time.sleep(OFFLINE_SECONDS)
         time.sleep(POLL_SECONDS)
 
 

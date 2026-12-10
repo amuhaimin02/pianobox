@@ -51,7 +51,8 @@
   const liveName = $derived(instrument?.name || preset?.name
     || (loading ? 'Loading sound…' : 'No sound selected'))
   const liveStatus = $derived(hub.status
-    ? (hub.status.available ? 'Ready to play' : 'Audio is offline')
+    ? (hub.status.available ? 'Ready to play'
+      : hub.status.sleeping ? 'Audio is sleeping' : 'Audio is offline')
     : 'Checking audio…')
   const recordingNow = $derived(hub.status?.recorder?.state === 'recording')
   const recordingPlayback = $derived(hub.status?.recording_playback)

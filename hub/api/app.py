@@ -17,7 +17,8 @@ from werkzeug.exceptions import HTTPException
 
 from . import auth, events as live_events
 
-from runtime import actions, bluetooth, general, jobs as job_store, metronome, pitch, setup, state, tracking
+from runtime import (actions, bluetooth, general, jobs as job_store, metronome, pitch,
+                     power as power_settings, setup, state, tracking)
 from runtime import recordings as recording_library
 from runtime import system as system_state
 from runtime import tracks as track_library
@@ -113,6 +114,15 @@ def create_app():
         if auth.session_valid(request.cookies.get(auth.COOKIE, "")):
             return None
         abort(401, "Enter the Hub PIN to continue.")
+
+    @app.before_request
+    def wake_sleeping_audio():
+        # A user action that changes anything should bring audio back first.
+        # Worker and SSE traffic use state.engine directly and do not wake it.
+        if (request.method not in ("GET", "HEAD", "OPTIONS")
+                and request.path not in ("/audio/wake", "/auth/login", "/auth/logout")
+                and not request.path.startswith("/system/")):
+            state.wake_audio()
 
     @app.get("/health")
     def health():
@@ -332,6 +342,10 @@ def create_app():
         if moved_to:
             moved_to.unlink(missing_ok=True)
         return jsonify(ok=True)
+
+    @app.post("/audio/wake")
+    def audio_wake():
+        return jsonify(awake=state.wake_audio())
 
     @app.get("/status")
     def status():
@@ -1263,6 +1277,20 @@ def create_app():
         values = settings_with_defaults(playback)
         return jsonify(output=values["output"], midi_input=values["midi_input"],
                        outputs=playback["outputs"], inputs=playback["inputs"])
+
+    @app.route("/settings/power", methods=("GET", "PATCH"))
+    def settings_power():
+        if request.method == "PATCH":
+            try:
+                changes = power_settings.parse(object_payload())
+            except ValueError as error:
+                abort(400, str(error))
+            with database(write=True) as db:
+                values = settings(db)
+                save_settings(db, values | {"power": values["power"] | changes})
+        with database() as db:
+            values = settings(db)
+        return jsonify(power=values["power"], sleep_minutes=power_settings.SLEEP_MINUTES)
 
     @app.route("/settings/performance", methods=("GET", "PATCH"))
     def settings_performance():

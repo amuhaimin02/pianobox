@@ -1049,6 +1049,15 @@ private:
             add_int("pending", busy ? pending_id_ : 0);
             add_string("pending_kind", busy ? kind_name(pending_kind_) : "");
             add_int("xruns", engine_.xruns.load());
+            json_object_object_add(
+                result.get(), "note_count",
+                json_object_new_int64(static_cast<std::int64_t>(engine_.note_count())));
+            json_object_object_add(
+                result.get(), "pedal_count",
+                json_object_new_int64(static_cast<std::int64_t>(engine_.pedal_count())));
+            json_object_object_add(
+                result.get(), "held",
+                json_object_new_int(static_cast<int>(engine_.active_notes().size())));
             add_bool("bluetooth_input", engine_.bluetooth_connected());
             add_bool("busy", busy);
             add_bool("waiting", engine_.ready.load() != nullptr);

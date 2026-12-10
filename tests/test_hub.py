@@ -7,8 +7,10 @@ import math
 import os
 import re
 import shutil
+import socket
 import struct
 import subprocess
+import threading
 import tarfile
 import tempfile
 import time
@@ -23,9 +25,9 @@ from threading import Event
 from unittest.mock import MagicMock, call, patch
 
 from api import app, auth, events
-from runtime import (actions, bluetooth, control_service, controls, general, engine_service, jobs,
-                     library, metronome, performance, pitch, recordings, setup, state, tracking,
-                     tracks, velocity, volumes, worker)
+from runtime import (actions, audio_sleep, bluetooth, control_service, controls, general,
+                     engine_service, jobs, library, metronome, performance, pitch, power,
+                     recordings, setup, state, tracking, tracks, velocity, volumes, worker)
 import wsgi
 
 
@@ -1515,6 +1517,52 @@ class HubTest(unittest.TestCase):
             self.assertFalse(engine_service.bluetooth_enabled())
         with patch.dict(os.environ, {"PIANOBOX_BLUETOOTH": "1"}):
             self.assertTrue(engine_service.bluetooth_enabled())
+
+    def test_power_normalization(self):
+        self.assertEqual(power.normalize(None), power.defaults())
+        self.assertEqual(power.normalize({"sleep_minutes": 30}), {"sleep_minutes": 30})
+        self.assertEqual(power.normalize({"sleep_minutes": 5}), power.defaults())
+        self.assertEqual(power.normalize({"sleep_minutes": "30"}), power.defaults())
+
+    def test_power_setting_and_validation(self):
+        response = self.client.get("/settings/power")
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json, {"power": {"sleep_minutes": 0},
+                                         "sleep_minutes": [0, 15, 30, 60, 120]})
+        response = self.client.patch("/settings/power", json={"sleep_minutes": 30})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["power"], {"sleep_minutes": 30})
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["power"], {"sleep_minutes": 30})
+        self.assertEqual(json.loads(state.SNAPSHOT.read_text())["power"],
+                         {"sleep_minutes": 30})
+        for payload in ({"sleep_minutes": 5}, {"sleep_minutes": "30"}, {}, {"other": 1}):
+            self.assertEqual(self.client.patch("/settings/power", json=payload).status_code, 400)
+
+    def test_status_reports_sleeping_audio(self):
+        (state.RUNTIME / "runtime.json").write_text(json.dumps({
+            "outputs": [], "output": "", "message": "Audio is sleeping.",
+            "sleeping": True}))
+        response = self.client.get("/status")
+        self.assertEqual(response.status_code, 200)
+        self.assertFalse(response.json["available"])
+        self.assertTrue(response.json["sleeping"])
+        self.assertEqual(response.json["message"], "Audio is sleeping.")
+
+    def test_wake_audio_without_a_waiting_service(self):
+        self.assertFalse(state.engine_online())
+        self.assertFalse(state.wake_audio())
+        (state.RUNTIME / "control.sock").touch()
+        self.assertTrue(state.engine_online())
+        self.assertTrue(state.wake_audio())
+
+    def test_tracking_poll_reports_engine_availability(self):
+        self.assertTrue(tracking.Tracker(read_keys=lambda: [{"key": 60}]).poll())
+
+        def offline():
+            raise OSError("offline")
+
+        self.assertFalse(tracking.Tracker(read_keys=offline).poll())
 
     def test_empty_job_queue_does_not_open_the_database_for_writing(self):
         writes = []
@@ -3218,6 +3266,51 @@ class TrackHelperTest(unittest.TestCase):
         self.assertEqual(tracks.display_name("song.MP4"), "song")
         self.assertEqual(tracks.display_name("no-extension"), "no-extension")
         self.assertEqual(tracks.display_name(""), "Track")
+
+
+class AudioSleepHelperTest(unittest.TestCase):
+    def test_amidi_listing_parses_input_ports(self):
+        text = ("Dir Device    Name\n"
+                "IO  hw:2,0,0  KORG microKEY2 MIDI 1\n"
+                "I   hw:3,0,0  Control surface\n")
+        self.assertEqual(audio_sleep.parse_devices(text), ["hw:2,0,0", "hw:3,0,0"])
+        self.assertEqual(audio_sleep.parse_devices("Dir Device Name\n"), [])
+
+    def test_status_activity_counts_notes_and_playback(self):
+        self.assertEqual(audio_sleep.status_active(
+            {"note_count": 4, "pedal_count": 1}, None, None), (False, 4, 1))
+        self.assertEqual(audio_sleep.status_active(
+            {"note_count": 5, "pedal_count": 1}, 4, 1)[0], True)
+        self.assertEqual(audio_sleep.status_active(
+            {"note_count": 5, "pedal_count": 1, "held": 1}, 5, 1)[0], True)
+        self.assertEqual(audio_sleep.status_active(
+            {"note_count": 5, "pedal_count": 1}, 5, 1)[0], False)
+        self.assertEqual(audio_sleep.status_active(
+            {"note_count": 5, "pedal_count": 1,
+             "track": {"playing": True}}, 5, 1)[0], True)
+        self.assertEqual(audio_sleep.status_active(
+            {"note_count": 5, "pedal_count": 1,
+             "recorder": {"state": "saving"}}, 5, 1)[0], True)
+        self.assertEqual(audio_sleep.status_active(
+            {"note_count": 5, "pedal_count": 1,
+             "metronome": True}, 5, 1)[0], True)
+        self.assertEqual(audio_sleep.status_active(None, 5, 1)[0], True)
+
+    def test_wake_socket_accepts_a_hub_connection(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "wake.sock"
+            listener = audio_sleep.open_wake(path)
+            self.addCleanup(audio_sleep.close_wake, listener, path)
+
+            def connect():
+                with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as client:
+                    client.connect(str(path))
+
+            thread = threading.Thread(target=connect, daemon=True)
+            thread.start()
+            self.assertEqual(audio_sleep.wait_for_wake(
+                listener, [], lambda: True, lambda: False, 1.0), "hub")
+            thread.join(timeout=1)
 
 
 class BluetoothHelperTest(unittest.TestCase):

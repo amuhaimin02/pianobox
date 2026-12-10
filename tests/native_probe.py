@@ -24,6 +24,83 @@ def long_sample(seconds=7):
     return output.getvalue()
 
 
+def rendered_peak(path):
+    """Largest absolute sample in a 24-bit WAV render."""
+    with wave.open(str(path), "rb") as audio:
+        assert audio.getsampwidth() == 3, audio.getsampwidth()
+        frames = audio.readframes(audio.getnframes())
+    peak = 0
+    for index in range(0, len(frames) - 2, 3):
+        value = int.from_bytes(frames[index:index + 3], "little")
+        if value >= 1 << 23:
+            value -= 1 << 24
+        peak = max(peak, abs(value))
+    return peak
+
+
+def exercise_render_reference(state, root, recordings):
+    """Downloads apply the sound gain and ignore the monitor volumes."""
+    instrument_take = root / "reference-instrument.json"
+    recordings.write_file(instrument_take, {"selection": {"kind": "instrument", "id": 1}},
+                          [[0.0, 0x90, 60, 10], [0.4, 0x80, 60, 0]])
+    preset_take = root / "reference-preset.json"
+    recordings.write_file(preset_take, {"selection": {"kind": "preset", "id": 9}},
+                          [[0.0, 0x90, 60, 10], [0.4, 0x80, 60, 0]])
+
+    def render(take, name):
+        output = root / name
+        result = subprocess.run(
+            [str(state.RELEASE / "bin/pianobox-engine"), "--render", str(root),
+             str(take), str(output)],
+            capture_output=True, text=True, timeout=180)
+        assert result.returncode == 0, result.stderr + result.stdout
+        return rendered_peak(output)
+
+    with state.database(write=True) as db:
+        previous = state.settings(db)
+        instrument_gain = db.execute(
+            "SELECT gain_db FROM instruments WHERE id=1").fetchone()["gain_db"]
+        db.execute("INSERT INTO presets (id,name,split,position) VALUES (9,'Reference',60,9)")
+        db.execute("INSERT INTO preset_slots (preset,slot,instrument,gain_db) "
+                   "VALUES (9,'upper1',1,0)")
+        db.execute("UPDATE instruments SET gain_db=0 WHERE id=1")
+        state.save_settings(db, previous | {
+            "volumes": previous["volumes"] | {"master": 100, "live_instrument": 100}})
+    state.sync_engine_state()
+    try:
+        instrument_base = render(instrument_take, "reference-instrument-base.wav")
+        preset_base = render(preset_take, "reference-preset-base.wav")
+        assert instrument_base > 0 and preset_base > 0, (instrument_base, preset_base)
+
+        with state.database(write=True) as db:
+            values = state.settings(db)
+            state.save_settings(db, values | {
+                "volumes": values["volumes"] | {"master": 0, "live_instrument": 0}})
+        state.sync_engine_state()
+        for take, base, name in (
+                (instrument_take, instrument_base, "reference-instrument-muted.wav"),
+                (preset_take, preset_base, "reference-preset-muted.wav")):
+            assert abs(render(take, name) - base) <= max(1, base // 1000), \
+                "master or live volume changed the downloaded render"
+
+        with state.database(write=True) as db:
+            db.execute("UPDATE instruments SET gain_db=12 WHERE id=1")
+            db.execute("UPDATE preset_slots SET gain_db=12 WHERE preset=9 AND slot='upper1'")
+        state.sync_engine_state()
+        assert render(instrument_take, "reference-instrument-gain.wav") > instrument_base, \
+            "the instrument pre-gain was not applied to the downloaded render"
+        assert render(preset_take, "reference-preset-gain.wav") > preset_base, \
+            "the preset slot gain was not applied to the downloaded render"
+    finally:
+        with state.database(write=True) as db:
+            values = state.settings(db)
+            state.save_settings(db, values | {"volumes": previous["volumes"]})
+            db.execute("DELETE FROM preset_slots WHERE preset=9")
+            db.execute("DELETE FROM presets WHERE id=9")
+            db.execute("UPDATE instruments SET gain_db=? WHERE id=1", (instrument_gain,))
+        state.sync_engine_state()
+
+
 def until(check, timeout=10):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
@@ -251,6 +328,11 @@ def main():
                 notes = until(lambda: state.engine("notes")["notes"])
                 assert any(note["key"] == 60 and note["velocity"] == 100 for note in notes), \
                     f"MIDI notes were not captured for calibration: {notes}"
+                def held_status():
+                    value = state.engine("status")
+                    return value if value.get("held") else None
+                observed = until(held_status)
+                assert observed["note_count"] >= 1, "the status did not count the played note"
                 held = until(lambda: state.engine("keys")["keys"])
                 assert any(note["key"] == 60 and note["velocity"] == 100 for note in held), \
                     f"held keys did not include the played note: {held}"
@@ -605,6 +687,7 @@ def main():
                         audio.setpos(round(offset * rate))
                         assert any(audio.readframes(128)), "The rendered preset slot produced no sound."
 
+                exercise_render_reference(state, root, recordings)
                 exercise_octave_shift(state, send, root)
                 ble_midi_probe.exercise(state, send, bluez, bus)
                 print("JACK and Bluetooth MIDI, layered presets, split, panic, sustain-safe switching, "

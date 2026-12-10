@@ -12,9 +12,9 @@ try:
 except ImportError:  # The engine service runs on Linux, but keep tests portable.
     dbus = None
 
-from . import bluetooth
+from . import audio_sleep, bluetooth
 from .performance import parse_hw_params, recommend, resolve
-from .state import RELEASE, RUNTIME, SNAPSHOT, STATE, atomic_json
+from .state import RELEASE, RUNTIME, SNAPSHOT, STATE, atomic_json, engine as engine_command
 
 JACK = "pianobox"
 ALSA_DEVICE = re.compile(r"^card \d+: (\S+) \[(.+?)\], device (\d+): (.+)$")
@@ -242,6 +242,15 @@ def main():
     status = None
     dummy = os.environ.get("PIANOBOX_TEST_DUMMY") == "1"
     configured = bluetooth_enabled()
+    probe_at = 0
+    last_notes = last_pedals = None
+    idle_since = None
+    last_inputs = []
+    last_midi_input = ""
+    midi_wake = []
+    wake_path = RUNTIME / "wake.sock"
+    wake_path.unlink(missing_ok=True)
+    wake_listener = None
     try:
         while RUNNING:
             outputs = ([{"id": "dummy", "name": "JACK dummy", "hdmi": False}]
@@ -280,6 +289,11 @@ def main():
                 bt_probe_error = ""
                 bt_bridge_error = ""
                 bt_available = False
+                probe_at = 0
+                last_notes = last_pedals = None
+                idle_since = None
+                last_inputs = []
+                last_midi_input = ""
                 (RUNTIME / "control.sock").unlink(missing_ok=True)
                 if (output != selected or wanted["buffer"] != running_buffer
                         or wanted["periods"] != running_periods):
@@ -406,19 +420,126 @@ def main():
                 "sampling": active.get("sampling", 0) if active else 0,
                 "message": bt_probe_error or bt_bridge_error,
             }
+            midi_state = ({"available": False, "message": midi_error} if midi_error
+                          else bluetooth_midi_status(midi_status_path) if midi_bridge
+                          else {"available": False, "message": ""})
+            power = config.get("power") if isinstance(config.get("power"), dict) else {}
+            sleep_minutes = power.get("sleep_minutes", 0)
+            if type(sleep_minutes) is not int:
+                sleep_minutes = 0
+            if audio_online and sleep_minutes:
+                if now >= probe_at:
+                    probe_at = now + 5
+                    try:
+                        observed = engine_command("status")
+                    except (OSError, ValueError):
+                        observed = None
+                    if observed is not None:
+                        if isinstance(observed.get("inputs"), list):
+                            last_inputs = observed["inputs"]
+                        if isinstance(observed.get("midi_input"), str):
+                            last_midi_input = observed["midi_input"]
+                    active_now, last_notes, last_pedals = audio_sleep.status_active(
+                        observed, last_notes, last_pedals)
+                    if midi_state.get("device") or midi_state.get("sending"):
+                        active_now = True
+                    if bluetooth_audio.get("device"):
+                        active_now = True
+                    if active_now:
+                        idle_since = now
+                    elif idle_since is None:
+                        idle_since = now
+                    if idle_since is not None and now - idle_since >= sleep_minutes * 60:
+                        print("Audio sleeping after inactivity.", flush=True)
+                        stop(midi_bridge)
+                        stop(bridge)
+                        stop(engine)
+                        stop(jack)
+                        midi_bridge = bridge = engine = jack = None
+                        bridge_device = None
+                        midi_status_path.unlink(missing_ok=True)
+                        (RUNTIME / "control.sock").unlink(missing_ok=True)
+                        try:
+                            wake_listener = audio_sleep.open_wake(wake_path)
+                        except OSError as error:
+                            print(f"Could not listen for a Hub wake: {error}", flush=True)
+                            wake_listener = None
+                        sleeping = {
+                            "outputs": outputs,
+                            "output": selected if attached else "",
+                            "midi_input": last_midi_input,
+                            "inputs": last_inputs,
+                            "message": "Audio is sleeping.",
+                            "recommended": recommendation_for_output,
+                            "buffer": 0, "periods": 0,
+                            "bluetooth": {"available": False, "streaming": False,
+                                          "bridge": False, "device": "", "sampling": 0,
+                                          "message": ""},
+                            "bluetooth_midi": {"available": False,
+                                               "message": "Audio is sleeping."},
+                            "sleeping": True,
+                        }
+                        if sleeping != status:
+                            atomic_json(RUNTIME / "runtime.json", sleeping, 0o640)
+                            status = sleeping
+                        midi_wake = audio_sleep.start()
+                        next_bluetooth = 0
+
+                        def probe_bluetooth():
+                            nonlocal next_bluetooth
+                            if not configured:
+                                return False
+                            current = time.monotonic()
+                            if current < next_bluetooth:
+                                return False
+                            next_bluetooth = current + 3
+                            try:
+                                pcms, _ = bluealsa_pcms()
+                            except Exception:
+                                return False
+                            return any(pcm.get("transport", "").lower() == "a2dp-sink"
+                                       for pcm in pcms)
+
+                        reason = audio_sleep.wait_for_wake(
+                            wake_listener, midi_wake, lambda: RUNNING, probe_bluetooth)
+                        audio_sleep.stop(midi_wake)
+                        audio_sleep.close_wake(wake_listener, wake_path)
+                        wake_listener = None
+                        midi_wake = []
+                        if reason:
+                            print(f"Audio waking ({reason}).", flush=True)
+                        status = None
+                        retry_at = 0
+                        probe_at = 0
+                        last_notes = last_pedals = None
+                        idle_since = None
+                        midi_probe_at = 0
+                        midi_retry_at = 0
+                        midi_available = False
+                        bt_next = bt_retry_at = 0
+                        bt_pcms = []
+                        bt_probe_error = ""
+                        bt_bridge_error = ""
+                        bt_available = False
+                        continue
+            else:
+                probe_at = 0
+                last_notes = last_pedals = None
+                idle_since = None
             updated = {"outputs": outputs, "output": selected if attached else "", "message": message,
                        "recommended": recommendation_for_output,
                        "buffer": running_buffer if jack else 0,
                        "periods": running_periods if jack else 0,
                        "bluetooth": bluetooth_audio,
-                       "bluetooth_midi": ({"available": False, "message": midi_error} if midi_error
-                                          else bluetooth_midi_status(midi_status_path) if midi_bridge
-                                          else {"available": False, "message": ""})}
+                       "bluetooth_midi": midi_state,
+                       "sleeping": False}
             if updated != status:
                 atomic_json(RUNTIME / "runtime.json", updated, 0o640)
                 status = updated
             time.sleep(0.75)
     finally:
+        audio_sleep.stop(midi_wake)
+        audio_sleep.close_wake(wake_listener, wake_path)
         stop(midi_bridge)
         stop(bridge)
         stop(engine)
