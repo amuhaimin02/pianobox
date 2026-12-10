@@ -188,7 +188,7 @@
         {/if}
         <small>If an upload stops, start it again.</small>
         {#if busy && file}
-          <div class="stack">
+          <div class="stack upload-progress">
             <small>Uploading {transferProgress(uploaded, file.size)}</small>
             <progress max={file.size} value={uploaded} aria-label="Upload progress"></progress>
           </div>
@@ -219,7 +219,7 @@
 </Modal>
 
 <style>
-.imports {
+.imports, .upload-progress {
   padding: 1rem;
   border-radius: var(--radius);
   background: var(--surface-hover);

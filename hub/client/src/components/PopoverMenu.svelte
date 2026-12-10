@@ -27,7 +27,11 @@
   function place() {
     const source = anchor()
     const surface = menu
-    if (!source || !surface) return
+    if (!surface) return
+    if (!source) {
+      surface.style.visibility = 'visible'
+      return
+    }
     const margin = 12
     const gap = 6
     const box = source.getBoundingClientRect()
@@ -41,6 +45,7 @@
     }
     surface.style.left = left + 'px'
     surface.style.top = top + 'px'
+    surface.style.visibility = 'visible'
   }
 
   function onToggle(event: Event) {
@@ -55,6 +60,7 @@
         items()[0]?.focus({ preventScroll: true })
       })
     } else {
+      if (menu) menu.style.visibility = ''
       window.removeEventListener('scroll', place, true)
       window.removeEventListener('resize', place)
       if (restoreFocus) anchor()?.focus({ preventScroll: true })
@@ -112,6 +118,9 @@
 
 <style>
 .popover-menu {
+  /* Hidden until place() positions it: the toggle event can fire after the
+     browser has already painted the popover at its default position. */
+  visibility: hidden;
   position: fixed; inset: auto; margin: 0; min-width: 11.5rem; padding: .3rem;
   max-height: calc(100dvh - 1.5rem); overflow-y: auto; overscroll-behavior: contain;
   border: 0; border-radius: 10px; background: var(--surface);
