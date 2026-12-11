@@ -346,6 +346,7 @@ output { color: var(--muted); font-variant-numeric: tabular-nums; }
 }
 .list > .row.picker-item { min-height: 0; padding: 0; }
 .row.picker-item .picker-row { flex: 1; min-width: 0; }
+.list > .row.picker-item:has(> .picker-row[aria-current=true]) { background: var(--accent-soft); }
 .row.picker-item .preview-button { flex: none; margin-inline-end: .35rem; }
 .picker-row {
   display: flex; align-items: center; justify-content: flex-start; gap: .6rem;
@@ -354,6 +355,7 @@ output { color: var(--muted); font-variant-numeric: tabular-nums; }
 }
 .picker-row:where(:not(:disabled)):hover { background: var(--card-hover); }
 .picker-row[aria-current=true] { background: var(--accent-soft); }
+.list > .row.picker-item:has(> .picker-row[aria-current=true]) > .picker-row { background: transparent; }
 .picker-row:focus-visible { outline-offset: -2px; }
 .picker-row:disabled { opacity: .5; cursor: not-allowed; }
 .picker-row > svg { flex: none; color: var(--accent); }
