@@ -1079,7 +1079,7 @@ private:
             // has been swapped away from that slot.
             const unsigned next_index = settings_ == &settings_slots_[0] ? 1 : 0;
             const AudioSettings& previous = *settings_;
-            const AudioSettings& next = settings_slots_[next_index];
+            AudioSettings& next = settings_slots_[next_index];
             const bool velocity_changed = velocity_settings_changed(previous, next);
             const bool performance_changed = performance_settings_changed(previous, next);
             settings_ = &next;
