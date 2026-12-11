@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
-  import { LetterA, LetterB, Pencil, Play, Plus, Repeat2, RepeatOff, Save, Square, X } from '@lucide/svelte'
+  import { LetterA, LetterB, Pencil, Play, Plus, Repeat1, Repeat2, RepeatOff, Save, Shuffle, Square, X } from '@lucide/svelte'
   import ConfirmButton from '../components/ConfirmButton.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
@@ -8,7 +8,7 @@
   import IconButton from '../components/IconButton.svelte'
   import Imports from '../components/Imports.svelte'
   import ListSearch from '../components/ListSearch.svelte'
-  import MarqueeText from '../components/MarqueeText.svelte'
+  import NowPlaying from '../components/NowPlaying.svelte'
   import Modal from '../components/Modal.svelte'
   import NumberStepper from '../components/NumberStepper.svelte'
   import PlaybackTransport from '../components/PlaybackTransport.svelte'
@@ -133,11 +133,28 @@
     if (!current?.loaded) return
     void seek(Math.max(0, Math.min(current.duration, position.position + delta)))
   }
-  function goToStart() {
-    if (current?.loaded) void seek(0)
+  function prevTrack() {
+    action('previous')
   }
-  function goToEnd() {
-    if (current?.loaded) void seek(current.duration)
+  function nextTrack() {
+    action('next')
+  }
+  const loopMode = $derived(data.data?.settings.loop ?? 'off')
+  const shuffle = $derived(data.data?.settings.shuffle ?? false)
+  const currentIndex = $derived(activeId
+    ? (data.data?.tracks.findIndex(item => item.id === activeId) ?? -1) : -1)
+  const prevNextDisabled = $derived(!hub.status?.available || !data.data?.tracks.length
+    || actionBusy || current?.loading)
+  const previousDisabled = $derived(prevNextDisabled || (!shuffle && currentIndex === 0
+    && loopMode !== 'all' && position.position <= 3))
+  const nextDisabled = $derived(prevNextDisabled || (!shuffle && loopMode === 'off'
+    && currentIndex >= 0 && currentIndex >= (data.data?.tracks.length ?? 0) - 1))
+  const previousLabel = $derived(position.position > 3 ? 'Restart track' : 'Previous track')
+  const loopModes = ['off', 'one', 'all'] as const
+  function cycleLoop() {
+    if (!data.data) return
+    const next = loopModes[(loopModes.indexOf(loopMode) + 1) % loopModes.length]
+    void saveSettings({ loop: next }).catch(problem)
   }
   function rowPlaying(item: Track) {
     const playing = current
@@ -208,18 +225,15 @@
       <Card class="track-card" aria-label="Now playing">
         <VolumeField label="Track volume" volumeKey="track" />
 
-        <div class="track-now">
-          <MarqueeText class={'track-title' + (title ? '' : ' empty')} text={title || 'Nothing playing'} />
-          <p class="track-time" class:muted={!current?.id}>
-            {duration(position.position)} / {duration(current?.duration || 0)}
-          </p>
+        <NowPlaying title={title ?? ''} position={position.position}
+                    duration={current?.duration || 0} muted={!current?.id}>
           {#if current?.loading}
             <p class="track-status" role="status">Preparing the track…</p>
           {/if}
           {#if current?.error}
             <p class="error track-status" role="status">{current.error}</p>
           {/if}
-        </div>
+        </NowPlaying>
 
         <TrackPad duration={current?.duration || 0} position={position.position}
                   a={current?.a ?? null} b={current?.b ?? null}
@@ -230,7 +244,9 @@
 
         <PlaybackTransport label="Track" playing={Boolean(current?.playing && !current.paused)}
                            playDisabled={playDisabled} seekDisabled={transportDisabled}
-                           ontoggle={toggle} onstart={goToStart} onend={goToEnd} onseekBy={seekBy} />
+                           previousDisabled={previousDisabled} nextDisabled={nextDisabled}
+                           previousLabel={previousLabel}
+                           ontoggle={toggle} onprevious={prevTrack} onnext={nextTrack} onseekBy={seekBy} />
 
         <div class="track-actions">
           <div class="track-marks" role="group" aria-label="Repeat A–B">
@@ -246,18 +262,32 @@
               <X aria-hidden="true" />
             </IconButton>
           </div>
-          <button type="button" class="track-loop" aria-pressed={data.data?.settings.loop}
-                  disabled={!data.data}
-                  title={data.data?.settings.loop ? 'Turn track loop off' : 'Turn track loop on'}
-                  onclick={() => { if (data.data) void saveSettings({ loop: !data.data.settings.loop }).catch(problem) }}>
-            {#if data.data?.settings.loop}
-              <Repeat2 class="button-icon" aria-hidden="true" />
-              Loop on
-            {:else}
-              <RepeatOff class="button-icon" aria-hidden="true" />
-              Loop off
-            {/if}
-          </button>
+          <div class="track-modes">
+            <button type="button" class="track-loop" aria-pressed={loopMode !== 'off'}
+                    disabled={!data.data}
+                    title={'Track loop is ' + loopMode + '. Activate to change.'}
+                    aria-label={'Track loop ' + loopMode + ', activate to change'}
+                    onclick={cycleLoop}>
+              {#if loopMode === 'one'}
+                <Repeat1 class="button-icon" aria-hidden="true" />
+                One
+              {:else if loopMode === 'all'}
+                <Repeat2 class="button-icon" aria-hidden="true" />
+                All
+              {:else}
+                <RepeatOff class="button-icon" aria-hidden="true" />
+                Off
+              {/if}
+            </button>
+            <button type="button" class="track-loop" aria-pressed={shuffle}
+                    disabled={!data.data}
+                    title={shuffle ? 'Turn track shuffle off' : 'Turn track shuffle on'}
+                    aria-label={shuffle ? 'Track shuffle on' : 'Track shuffle off'}
+                    onclick={() => { if (data.data) void saveSettings({ shuffle: !shuffle }).catch(problem) }}>
+              <Shuffle class="button-icon" aria-hidden="true" />
+              {shuffle ? 'On' : 'Off'}
+            </button>
+          </div>
           <NumberStepper class="track-speed" hideLabel label="Playback speed"
                          value={shownSpeed} min={.5} max={2} step={.05} format={speedLabel}
                          disabled={speedDisabled} onchange={setSpeed} />
@@ -350,6 +380,7 @@
 <style>
 .track-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
 .track-marks { display: flex; align-items: center; gap: .1rem; }
+.track-modes { display: flex; align-items: center; gap: .5rem; }
 .track-loop {
   min-height: 2.75rem; padding-inline: .8rem;
   background: transparent; color: var(--muted); white-space: nowrap;
@@ -361,6 +392,6 @@
 @media (max-width: 700px) {
     :global(.track-speed) { width: 100%; margin-inline-start: 0; }
     .track-actions { row-gap: .6rem; }
-    .track-loop { margin-inline-start: auto; }
+    .track-modes { margin-inline-start: auto; }
 }
 </style>

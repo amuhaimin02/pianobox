@@ -7,7 +7,7 @@
   import DialogActions from '../components/DialogActions.svelte'
   import IconButton from '../components/IconButton.svelte'
   import ListSearch from '../components/ListSearch.svelte'
-  import MarqueeText from '../components/MarqueeText.svelte'
+  import NowPlaying from '../components/NowPlaying.svelte'
   import Modal from '../components/Modal.svelte'
   import PickerField from '../components/PickerField.svelte'
   import PlaybackTransport from '../components/PlaybackTransport.svelte'
@@ -442,16 +442,12 @@
         {/if}
       </div>
 
-      <div class="recording-now">
-        <MarqueeText class={'track-title' + (playbackTitle ? '' : ' empty')}
-                     text={playbackTitle || 'Nothing playing'} />
-        <p class="recording-time" class:muted={!playback?.id}>
-          {duration(position.position)} / {duration(playback?.duration || 0)}
-        </p>
+      <NowPlaying title={playbackTitle ?? ''} position={position.position}
+                  duration={playback?.duration || 0} muted={!playback?.id}>
         {#if playback?.error}
           <p class="error recording-hint" role="status">{playback.error}</p>
         {/if}
-      </div>
+      </NowPlaying>
 
       {#if hub.status?.available && !hub.status.midi_input}
         <p class="muted recording-hint">
@@ -663,8 +659,6 @@
 
 <style>
 :global(.recording-card) { display: grid; gap: 1rem; align-content: start; }
-.recording-now { display: grid; gap: .25rem; min-width: 0; }
-
 .recording-hint { font-size: .88rem; }
 .record-controls { display: flex; align-items: stretch; gap: .5rem; }
 .record-button { flex: 1 1 auto; min-height: 4.1rem; font-size: 1.12rem; }

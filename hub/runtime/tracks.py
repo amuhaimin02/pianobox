@@ -9,7 +9,8 @@ MIN_SPEED = 0.5
 MAX_SPEED = 2.0
 DEFAULT_SPEED = 1.0
 PEAKS_PER_SECOND = 20
-TRACK_DEFAULT = {"loop": False}
+TRACK_DEFAULT = {"loop": "off", "shuffle": False}
+LOOP_MODES = ("off", "one", "all")
 AUDIO_EXTENSIONS = frozenset({
     "aac", "ac3", "aif", "aifc", "aiff", "alac", "amr", "ape", "au", "caf",
     "dff", "dts", "dsf", "eac3", "flac", "m4a", "m4b", "mka", "mp1", "mp2",
@@ -25,9 +26,14 @@ def defaults():
 def normalize(value):
     loaded = value if isinstance(value, dict) else {}
     loop = loaded.get("loop")
-    if type(loop) is not bool:
+    if type(loop) is bool:
+        loop = "all" if loop else "off"
+    if loop not in LOOP_MODES:
         loop = TRACK_DEFAULT["loop"]
-    return {"loop": loop}
+    shuffle = loaded.get("shuffle")
+    if type(shuffle) is not bool:
+        shuffle = TRACK_DEFAULT["shuffle"]
+    return {"loop": loop, "shuffle": shuffle}
 
 
 def display_name(value, fallback="Track"):

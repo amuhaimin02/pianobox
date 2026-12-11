@@ -294,6 +294,7 @@ def main():
         state.initialize()
         (state.TRACKS / "probe.wav").write_bytes(sample())
         (state.TRACKS / "long.wav").write_bytes(long_sample())
+        (state.TRACKS / "third.wav").write_bytes(sample())
         with state.database(write=True) as db:
             db.execute("INSERT INTO libraries (id,name,entries,position) VALUES ('test', 'Test', '[]', 1)")
             for number, name in enumerate(("A", "B", "Missing"), 1):
@@ -305,6 +306,8 @@ def main():
                        "VALUES ('probe','Probe','probe.wav',1,3,1)")
             db.execute("INSERT INTO tracks (id,name,file,position,duration,size) "
                        "VALUES ('long','Long','long.wav',2,7,1)")
+            db.execute("INSERT INTO tracks (id,name,file,position,duration,size) "
+                       "VALUES ('third','Third','third.wav',3,3,1)")
             state.save_settings(db, state.DEFAULTS | {
                 "selection": {"kind": "instrument", "id": 1},
                 "volumes": state.DEFAULTS["volumes"] | {"master": 100},
@@ -580,6 +583,76 @@ def main():
                 time.sleep(0.2)
                 assert state.engine("status")["track"]["position"] < 1.0
                 assert int(send("peak")) > 100, "the finished track did not restart"
+                assert state.engine("track-stop")["ok"]
+                until(lambda: not state.engine("status")["track"]["playing"])
+
+                def track_settings(**changes):
+                    with state.database(write=True) as db:
+                        values = state.settings(db)
+                        state.save_settings(db, values | {"tracks": values["tracks"] | changes})
+                    state.sync_engine_state()
+
+                def playing_track():
+                    status = state.engine("status")["track"]
+                    return status if status["playing"] else None
+
+                def wait_track(identifier):
+                    until(lambda: (playing_track() or {}).get("id") == identifier)
+
+                def wait_next_track(previous):
+                    def check():
+                        status = playing_track()
+                        return status["id"] if status and status["id"] != previous else None
+                    return until(check)
+
+                track_settings(loop="off", shuffle=False)
+                assert state.engine("track-play", id="probe")["ok"]
+                wait_track("probe")
+                assert state.engine("track-next")["ok"]
+                wait_track("long")
+                assert state.engine("track-previous")["ok"]
+                wait_track("probe")
+                assert state.engine("track-play", id="long")["ok"]
+                wait_track("long")
+                assert state.engine("track-seek", position=4.0)["ok"]
+                until(lambda: state.engine("status")["track"]["position"] >= 3.9)
+                assert state.engine("track-previous")["ok"]
+                until(lambda: playing_track() and playing_track()["id"] == "long"
+                      and playing_track()["position"] < 2.0)
+                assert state.engine("track-play", id="third")["ok"]
+                wait_track("third")
+                assert not state.engine("track-next")["ok"], "next past the last track succeeded with loop off"
+                track_settings(loop="all")
+                assert state.engine("track-next")["ok"]
+                wait_track("probe")
+                track_settings(loop="one")
+                assert state.engine("track-seek", position=2.6)["ok"]
+                until(lambda: state.engine("status")["track"]["position"] >= 2.5)
+                until(lambda: playing_track() and playing_track()["id"] == "probe"
+                      and playing_track()["position"] < 1.0, timeout=8)
+                assert state.engine("track-next")["ok"], "manual next did not move with loop one"
+                wait_track("long")
+                track_settings(loop="off", shuffle=True)
+                assert state.engine("track-play", id="probe")["ok"]
+                wait_track("probe")
+                seen = ["probe"]
+                for _ in range(2):
+                    assert state.engine("track-next")["ok"]
+                    seen.append(wait_next_track(seen[-1]))
+                assert set(seen) == {"probe", "long", "third"}, seen
+                assert not state.engine("track-next")["ok"], "next succeeded after the shuffled pass ended"
+                assert state.engine("track-previous")["ok"]
+                wait_track(seen[1])
+                assert state.engine("track-previous")["ok"]
+                wait_track(seen[0])
+                assert state.engine("track-next")["ok"]
+                wait_track(seen[1])
+                track_settings(loop="all")
+                assert state.engine("track-next")["ok"]
+                wait_track(seen[2])
+                assert state.engine("track-next")["ok"]
+                assert wait_next_track(seen[2]) in seen
+                track_settings(loop="off", shuffle=False)
                 assert state.engine("track-stop")["ok"]
                 until(lambda: not state.engine("status")["track"]["playing"])
 

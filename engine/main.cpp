@@ -15,6 +15,7 @@
 #include <future>
 #include <iostream>
 #include <optional>
+#include <random>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -43,6 +44,10 @@ constexpr float LimiterCeiling = -1.0f;
 constexpr float LimiterRelease = 0.01f;
 // Housekeeping can wait; a command still wakes poll() immediately.
 constexpr int ControlPollMilliseconds = 100;
+constexpr int TrackLoopOff = 0;
+constexpr int TrackLoopOne = 1;
+constexpr int TrackLoopAll = 2;
+constexpr double TrackRestartSeconds = 3.0;
 static volatile std::sig_atomic_t running = 1;
 
 float percent_gain(int percent) {
@@ -379,9 +384,19 @@ private:
         }
         sound::read_pedal_functions(config_.get(), settings.pedal_functions);
 
-        const bool loop = (member(track_settings, "loop") &&
-                           json_object_get_boolean(member(track_settings, "loop")));
+        int loop = TrackLoopOff;
+        if (auto* mode = member(track_settings, "loop"); mode) {
+            const std::string value = string_value(mode);
+            if (value == "one")
+                loop = TrackLoopOne;
+            else if (value == "all" ||
+                     (json_object_get_type(mode) == json_type_boolean && json_object_get_boolean(mode)))
+                loop = TrackLoopAll;
+        }
+        const bool shuffle = (member(track_settings, "shuffle") &&
+                              json_object_get_boolean(member(track_settings, "shuffle")));
         settings.track_loop = loop;
+        settings.track_shuffle = shuffle;
         std::vector<std::string> order;
         if (auto* entries = member(config_.get(), "track_order");
             entries && json_object_is_type(entries, json_type_array)) {
@@ -402,7 +417,9 @@ private:
                     items[key] = file;
             }
         }
+        const bool shuffle_changed = shuffle != track_shuffle_;
         track_loop_ = loop;
+        track_shuffle_ = shuffle;
         track_order_ = std::move(order);
         track_items_ = std::move(items);
         if (!active_track_id_.empty() && !track_items_.count(active_track_id_)) {
@@ -414,6 +431,7 @@ private:
             queued_track_id_.clear();
             track_cancelled_ = true;
         }
+        reconcile_track_queue(shuffle_changed);
 
         pending_settings_ = std::move(settings);
     }
@@ -826,47 +844,154 @@ private:
         engine_.recording_player.publish(std::move(loaded.playback));
     }
 
-    bool advance_track(int direction) {
-        if (track_order_.empty()) {
-            engine_.tracks.request_stop();
+    const std::string& current_track_id() const {
+        return !pending_track_id_.empty() ? pending_track_id_ : active_track_id_;
+    }
+
+    bool restart_track(bool preserve_paused) {
+        if (!track_ready())
             return false;
+        track_session_ = ++session_;
+        engine_.tracks.set_marks(-1, -1);
+        engine_.tracks.request_seek(0);
+        if (!preserve_paused)
+            engine_.tracks.set_paused(false);
+        return true;
+    }
+
+    bool start_track(const std::string& id) {
+        if (!track_items_.count(id))
+            return false;
+        if (id == active_track_id_ && track_ready())
+            return restart_track(false);
+        queue_track(id, true);
+        return track_error_.empty();
+    }
+
+    std::vector<std::string> shuffled_track_ids(const std::string& exclude) {
+        std::vector<std::string> ids;
+        for (const auto& id : track_order_)
+            if (id != exclude && track_items_.count(id))
+                ids.push_back(id);
+        std::shuffle(ids.begin(), ids.end(), track_random_);
+        return ids;
+    }
+
+    void reset_track_queue(const std::string& current) {
+        track_history_.clear();
+        track_bag_ = track_shuffle_ ? shuffled_track_ids(current) : std::vector<std::string>{};
+    }
+
+    void reconcile_track_queue(bool shuffle_changed) {
+        auto keep = [this](std::vector<std::string>& ids) {
+            ids.erase(std::remove_if(ids.begin(), ids.end(),
+                                     [this](const std::string& id) { return !track_items_.count(id); }),
+                      ids.end());
+        };
+        keep(track_bag_);
+        keep(track_history_);
+        if (track_shuffle_) {
+            const std::string current = current_track_id();
+            for (const auto& id : track_order_) {
+                if (id == current || !track_items_.count(id) ||
+                    std::find(track_bag_.begin(), track_bag_.end(), id) != track_bag_.end() ||
+                    std::find(track_history_.begin(), track_history_.end(), id) != track_history_.end())
+                    continue;
+                std::uniform_int_distribution<size_t> place(0, track_bag_.size());
+                track_bag_.insert(track_bag_.begin() + static_cast<std::ptrdiff_t>(place(track_random_)), id);
+            }
         }
-        auto current = std::find(track_order_.begin(), track_order_.end(), active_track_id_);
-        auto index = current == track_order_.end()
+        if (shuffle_changed)
+            reset_track_queue(current_track_id());
+    }
+
+    bool advance_sequential(int direction, bool automatic, const std::string& current) {
+        auto found = std::find(track_order_.begin(), track_order_.end(), current);
+        auto index = found == track_order_.end()
             ? (direction > 0 ? std::ptrdiff_t{-1} : std::ptrdiff_t{0})
-            : std::distance(track_order_.begin(), current);
+            : std::distance(track_order_.begin(), found);
         for (size_t attempt = 0; attempt <= track_order_.size(); ++attempt) {
             index += direction;
             if (index < 0) {
-                if (!track_loop_)
-                    return false;
+                if (track_loop_ != TrackLoopAll)
+                    return direction < 0 && !current.empty() && track_items_.count(current) &&
+                        restart_track(true);
                 index = static_cast<std::ptrdiff_t>(track_order_.size()) - 1;
             } else if (index >= static_cast<std::ptrdiff_t>(track_order_.size())) {
-                if (!track_loop_)
+                if (track_loop_ != TrackLoopAll) {
+                    if (!automatic && direction > 0 && track_loop_ == TrackLoopOne &&
+                        track_order_.size() == 1 && !current.empty())
+                        return restart_track(false);
                     return false;
+                }
                 index = 0;
             }
             if (index < 0 || index >= static_cast<std::ptrdiff_t>(track_order_.size()))
                 return false;
             const auto& id = track_order_[static_cast<size_t>(index)];
-            if (track_items_.count(id)) {
-                if (id == active_track_id_ && track_ready()) {
-                    track_session_ = ++session_;
-                    engine_.tracks.set_marks(-1, -1);
-                    engine_.tracks.request_seek(0);
-                    engine_.tracks.set_paused(false);
-                } else {
-                    queue_track(id, true);
-                }
-                return true;
-            }
+            if (track_items_.count(id))
+                return start_track(id);
         }
         return false;
     }
 
+    bool advance_shuffled(int direction, bool automatic, const std::string& current) {
+        if (direction < 0) {
+            while (!track_history_.empty()) {
+                const std::string target = track_history_.back();
+                track_history_.pop_back();
+                if (!track_items_.count(target))
+                    continue;
+                if (!current.empty() && current != target && track_items_.count(current))
+                    track_bag_.insert(track_bag_.begin(), current);
+                return start_track(target);
+            }
+            return !current.empty() && track_items_.count(current) && restart_track(true);
+        }
+        if (current.empty()) {
+            track_history_.clear();
+            track_bag_ = shuffled_track_ids("");
+        }
+        while (true) {
+            while (!track_bag_.empty() && !track_items_.count(track_bag_.front()))
+                track_bag_.erase(track_bag_.begin());
+            if (track_bag_.empty()) {
+                if (track_loop_ != TrackLoopAll) {
+                    if (!automatic && track_loop_ == TrackLoopOne && track_order_.size() == 1 &&
+                        !current.empty())
+                        return restart_track(false);
+                    return false;
+                }
+                track_bag_ = shuffled_track_ids(current);
+                if (track_bag_.empty())
+                    return !current.empty() && track_items_.count(current) && start_track(current);
+                continue;
+            }
+            const std::string target = track_bag_.front();
+            track_bag_.erase(track_bag_.begin());
+            if (!current.empty())
+                track_history_.push_back(current);
+            return start_track(target);
+        }
+    }
+
+    bool advance_track(int direction, bool automatic) {
+        if (track_order_.empty())
+            return false;
+        const std::string current = current_track_id();
+        if (!automatic && direction < 0 && track_ready() &&
+            engine_.tracks.position() > TrackRestartSeconds)
+            return restart_track(true);
+        if (automatic && track_loop_ == TrackLoopOne && !current.empty())
+            return restart_track(false);
+        if (track_shuffle_)
+            return advance_shuffled(direction, automatic, current);
+        return advance_sequential(direction, automatic, current);
+    }
+
     void auto_advance_track() {
         if (engine_.tracks.finished.exchange(false, std::memory_order_acq_rel))
-            advance_track(1);
+            advance_track(1, true);
     }
 
     void update_ports() {
@@ -1190,14 +1315,8 @@ private:
             if (id.empty()) {
                 add_string("error", "Choose a track first.");
             } else {
-                if (id == active_track_id_ && track_ready()) {
-                    track_session_ = ++session_;
-                    engine_.tracks.set_marks(-1, -1);
-                    engine_.tracks.request_seek(0);
-                    engine_.tracks.set_paused(false);
-                } else {
-                    queue_track(id);
-                }
+                if (start_track(id))
+                    reset_track_queue(id);
                 if (!track_error_.empty())
                     add_string("error", track_error_);
             }
@@ -1216,6 +1335,8 @@ private:
             add_track();
         } else if (name == "track-stop") {
             track_session_ = ++session_;
+            track_bag_.clear();
+            track_history_.clear();
             engine_.tracks.request_stop();
             if (track_loading_.valid())
                 track_cancelled_ = true;
@@ -1226,8 +1347,9 @@ private:
             add_track();
         } else if (name == "track-next" || name == "track-previous") {
             read_snapshot();
-            advance_track(name == "track-next" ? 1 : -1);
-            add_bool("ok", true);
+            if (!advance_track(name == "track-next" ? 1 : -1, false))
+                add_string("error", name == "track-next" ? "No next track." : "No previous track.");
+            add_bool("ok", !member(result.get(), "error"));
             add_track();
         } else if (name == "track-seek") {
             auto* position = member(request, "position");
@@ -1481,9 +1603,12 @@ private:
     double preview_duration_{};
     bool playback_cancelled_{false};
     int pending_kind_{SelectionNone}, pending_id_{};
-    bool track_loop_{false};
+    int track_loop_{TrackLoopOff};
+    bool track_shuffle_{false};
     std::vector<std::string> track_order_;
     std::unordered_map<std::string, std::string> track_items_;
+    std::vector<std::string> track_bag_, track_history_;
+    std::mt19937 track_random_{std::random_device{}()};
     std::string active_track_id_, pending_track_id_, queued_track_id_;
     std::string track_error_;
     bool track_cancelled_{false};

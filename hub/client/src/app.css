@@ -308,7 +308,6 @@ output { color: var(--muted); font-variant-numeric: tabular-nums; }
 .range-head output { font-size: .89rem; }
 
 .track-card { display: grid; gap: 1rem; align-content: start; }
-.track-now { display: grid; gap: .25rem; min-width: 0; }
 .track-title { font-size: 1.53rem; font-weight: var(--weight-bold); line-height: 1.2; }
 .track-title.empty { color: var(--muted); }
 .track-status { font-size: .88rem; }

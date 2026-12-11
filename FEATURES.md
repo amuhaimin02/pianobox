@@ -104,8 +104,8 @@ volume**.
 
 A **cue** is a short confirmation sound. Cues cover sound switches, MIDI
 shortcuts, and selected Hub actions such as changing master or live play
-volume, transposing, calibrating, toggling track loop, Bluetooth actions, and
-clearing stuck notes. Other source volumes (recording playback, track,
+volume, transposing, calibrating, changing track loop or shuffle, Bluetooth
+actions, and clearing stuck notes. Other source volumes (recording playback, track,
 metronome, and Bluetooth audio) change silently. Preset shortcuts use the info
 cue immediately and the resulting switch adds no second cue. Failed sound or
 track loads, failed shortcuts, and volume, transpose, or metronome steps already
@@ -125,16 +125,21 @@ other common formats are converted to FLAC with ffmpeg during import. The
 worker validates files before adding them. Tracks are streamed from storage
 during playback. Each file can be up to 250 MB and 30 minutes.
 
-- The transport plays or pauses, jumps to either end, and skips two seconds
-  back or forward. The active track row also has a stop button. Drag the waveform to scrub beneath the fixed centre needle.
+- The transport plays or pauses, skips to the previous or next track, and
+  skips two seconds back or forward. Previous restarts the current track when
+  more than three seconds have played. The active track row also has a stop button. Drag the waveform to scrub beneath the fixed centre needle.
   Playback pauses during the drag and resumes at the chosen point if it was
   playing. The +/− buttons zoom the waveform, and double-click resets zoom.
   The playhead advances from the engine's audio clock and glides across small
   timing differences instead of jumping when a status update arrives.
 - **Speed** covers 0.50×–2.00× in 0.05× steps in the Hub, with pitch preserved.
   Speed carries between tracks and resets to 1× on engine restart.
-- The player advances through the ordered list. **Loop** repeats the whole
-  list and is stored in the track settings. **Repeat A–B** repeats a marked
+- The player advances through the ordered list. **Loop** is **Off**, **One**
+  (repeat the current track), or **All** (repeat the whole list). **Shuffle**
+  plays tracks in a shuffled order, each track once per pass; with Loop All a
+  new shuffled pass starts when the previous one ends. Loop and Shuffle are
+  stored in the track settings. Manual Next at the last track wraps only with
+  Loop All, and Previous at the first track likewise. **Repeat A–B** repeats a marked
   passage in the current track and clears when stopped or switched.
 - The list supports search by name, reorder, rename, and removal. Track volume
   lives in `volumes.track`.
@@ -253,7 +258,7 @@ original velocities.
 
 Shortcut actions cover master and source volume, metronome on/off, tap tempo,
 tempo steps, beats and the next click sound, presets 1–8 and next/previous, transpose
-steps and reset, track transport/speed/loop/repeat, recording transport and
+steps and reset, track transport (including previous/next)/speed/loop/shuffle/repeat, recording transport and
 Auto-record, Bluetooth, and clear stuck notes (MIDI panic). Positive and negative
 steps are separately assignable.
 

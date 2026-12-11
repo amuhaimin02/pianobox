@@ -110,7 +110,7 @@ and [Karoryfer Samples](https://shop.karoryfer.com/pages/free-samples).
 | Live play | Tracks |
 | :---: | :---: |
 | <img src="images/live.png" width="265" alt="Live play showing the instruments, presets, and samples tabs"> | <img src="images/tracks.png" width="265" alt="Tracks showing a waveform, playback controls, and a list of tracks"> |
-| Layer or split up to three instruments in a preset. Set their gain and octave shifts to suit the part. | Slow down a backing track without changing its pitch, or loop the bars you’re working on with **Repeat A–B**. |
+| Layer or split up to three instruments in a preset. Set their gain and octave shifts to suit the part. | Slow down a backing track without changing its pitch, shuffle the track list, or loop the bars you’re working on with **Repeat A–B**. |
 
 | Recordings | Practice |
 | :---: | :---: |

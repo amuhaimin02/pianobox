@@ -119,10 +119,11 @@ def _build_actions():
                            (0.05, 0.1), "×"))
     actions.extend((
         _action("track_speed_reset", "Reset track speed", "Tracks", 73, "track_speed_reset"),
-        _action("track_loop_toggle", "Track loop on/off", "Tracks", 74, "track_loop"),
+        _action("track_loop_toggle", "Cycle track loop", "Tracks", 74, "track_loop"),
         _action("track_repeat_a", "Set repeat A", "Tracks", 75, "track_repeat_a"),
         _action("track_repeat_b", "Set repeat B", "Tracks", 76, "track_repeat_b"),
         _action("track_repeat_clear", "Clear repeat A–B", "Tracks", 77, "track_repeat_clear"),
+        _action("track_shuffle_toggle", "Track shuffle on/off", "Tracks", 78, "track_shuffle"),
     ))
     actions.extend((
         _action("recording_toggle", "Start or stop recording", "Recordings", 80,
@@ -275,7 +276,7 @@ def controls_from_payload(payload):
 
 
 def immediate_cue(effect):
-    if effect in ("master_volume", "volume", "panic", "track_loop", "transpose",
+    if effect in ("master_volume", "volume", "panic", "track_loop", "track_shuffle", "transpose",
                   "transpose_reset") or effect.startswith(("metronome_", "bluetooth_")):
         return "none"
     return "info"

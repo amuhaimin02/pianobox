@@ -83,7 +83,8 @@ export interface Job {
 export interface SuggestGain { id: string; status: string; message?: string; result?: string | null }
 export interface Track { id: string; name: string; duration: number; size: number }
 export interface TrackPeaks { peaks: string; per_second: number }
-export interface TrackSettings { loop: boolean }
+export type TrackLoopMode = 'off' | 'one' | 'all'
+export interface TrackSettings { loop: TrackLoopMode; shuffle: boolean }
 export interface Recording {
   id: string; name: string; duration: number; size: number; events: number; created: number
   bpm: number; beats: number

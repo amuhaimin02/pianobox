@@ -243,7 +243,8 @@ struct AudioSettings {
     unsigned metronome_sound{1};
     float metronome_gain{1.0f};
     float track_gain{1.0f};
-    bool track_loop{false};
+    int track_loop{};  // 0 off, 1 current track, 2 whole list
+    bool track_shuffle{false};
     bool cues_enabled{true};
     bool velocity_enabled{false};
 };
@@ -515,7 +516,8 @@ private:
                before.metronome_bpm != after.metronome_bpm ||
                before.metronome_beats != after.metronome_beats ||
                before.metronome_sound != after.metronome_sound ||
-               before.track_loop != after.track_loop;
+               before.track_loop != after.track_loop ||
+               before.track_shuffle != after.track_shuffle;
     }
 
     void schedule_settings_cue(int sound) {

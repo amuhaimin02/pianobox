@@ -8,20 +8,36 @@
     playing: boolean
     playDisabled?: boolean
     seekDisabled?: boolean
+    previousDisabled?: boolean
+    nextDisabled?: boolean
+    previousLabel?: string
+    nextLabel?: string
     ontoggle?: () => void
     onstart?: () => void
     onend?: () => void
+    onprevious?: () => void
+    onnext?: () => void
     onseekBy?: (seconds: number) => void
   }
 
-  let { label, playing, playDisabled, seekDisabled, ontoggle, onstart, onend, onseekBy }: Props = $props()
+  let { label, playing, playDisabled, seekDisabled, previousDisabled, nextDisabled,
+        previousLabel, nextLabel, ontoggle, onstart, onend, onprevious, onnext,
+        onseekBy }: Props = $props()
+  const hasPreviousNext = $derived(onprevious !== undefined || onnext !== undefined)
 </script>
 
 <div class="track-transport" role="group" aria-label={label + ' transport'}>
-  <button type="button" class="track-command" aria-label="Go to start"
-          disabled={seekDisabled} onclick={onstart}>
-    <SkipBack aria-hidden="true" />
-  </button>
+  {#if hasPreviousNext}
+    <button type="button" class="track-command" aria-label={previousLabel ?? 'Previous track'}
+            disabled={previousDisabled ?? seekDisabled} onclick={onprevious}>
+      <SkipBack aria-hidden="true" />
+    </button>
+  {:else}
+    <button type="button" class="track-command" aria-label="Go to start"
+            disabled={seekDisabled} onclick={onstart}>
+      <SkipBack aria-hidden="true" />
+    </button>
+  {/if}
   <button type="button" class="track-command" aria-label={`Back ${SEEK_SECONDS} seconds`}
           disabled={seekDisabled} onclick={() => onseekBy?.(-SEEK_SECONDS)}>
     <Rewind aria-hidden="true" />
@@ -35,10 +51,17 @@
           disabled={seekDisabled} onclick={() => onseekBy?.(SEEK_SECONDS)}>
     <FastForward aria-hidden="true" />
   </button>
-  <button type="button" class="track-command" aria-label="Go to end"
-          disabled={seekDisabled} onclick={onend}>
-    <SkipForward aria-hidden="true" />
-  </button>
+  {#if hasPreviousNext}
+    <button type="button" class="track-command" aria-label={nextLabel ?? 'Next track'}
+            disabled={nextDisabled ?? seekDisabled} onclick={onnext}>
+      <SkipForward aria-hidden="true" />
+    </button>
+  {:else}
+    <button type="button" class="track-command" aria-label="Go to end"
+            disabled={seekDisabled} onclick={onend}>
+      <SkipForward aria-hidden="true" />
+    </button>
+  {/if}
 </div>
 
 <style>

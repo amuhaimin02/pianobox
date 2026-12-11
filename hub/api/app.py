@@ -231,12 +231,16 @@ def create_app():
         payload = object_payload()
         changes = {}
         if "loop" in payload:
-            if type(payload["loop"]) is not bool:
+            if payload["loop"] not in track_library.LOOP_MODES:
                 abort(400, INVALID_REQUEST)
             changes["loop"] = payload["loop"]
+        if "shuffle" in payload:
+            if type(payload["shuffle"]) is not bool:
+                abort(400, INVALID_REQUEST)
+            changes["shuffle"] = payload["shuffle"]
         if not changes:
             abort(400, INVALID_REQUEST)
-        return jsonify(tracks=actions.set_track_loop(changes["loop"]))
+        return jsonify(tracks=actions.update_track_settings(changes))
 
     @app.post("/tracks/play")
     def track_play():

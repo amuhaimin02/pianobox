@@ -1268,7 +1268,7 @@ class HubTest(unittest.TestCase):
         codes = [action["code"] for action in controls.ACTIONS]
         self.assertEqual(len(codes), len(set(codes)))
         self.assertLessEqual(len(controls.ACTIONS), 128)
-        self.assertEqual(len(controls.ACTIONS), 65)
+        self.assertEqual(len(controls.ACTIONS), 66)
         with state.database() as db:
             values = state.settings(db)
         self.assertEqual(values["controls"], controls.default_controls())
@@ -2014,7 +2014,7 @@ class HubTest(unittest.TestCase):
         with patch.object(state, "engine_status", return_value={"track": playback}), \
                 patch.object(control_service, "track_control") as track:
             for identifier in ("track_loop_toggle", "track_repeat_a",
-                               "track_repeat_b", "track_repeat_clear"):
+                               "track_repeat_b", "track_repeat_clear", "track_shuffle_toggle"):
                 control_service.execute({"code": controls.ACTION_BY_ID[identifier]["code"]})
         self.assertEqual(track.call_args_list, [
             call("track-marks", a=12.5, b=None),
@@ -2022,7 +2022,11 @@ class HubTest(unittest.TestCase):
             call("track-marks", a=None, b=None),
         ])
         with state.database() as db:
-            self.assertTrue(state.settings(db)["tracks"]["loop"])
+            self.assertEqual(state.settings(db)["tracks"], {"loop": "one", "shuffle": True})
+        control_service.execute({"code": controls.ACTION_BY_ID["track_loop_toggle"]["code"]})
+        control_service.execute({"code": controls.ACTION_BY_ID["track_loop_toggle"]["code"]})
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["tracks"]["loop"], "off")
 
     def test_control_service_adjusts_transpose(self):
         def run(identifier):
@@ -2590,14 +2594,15 @@ class HubTest(unittest.TestCase):
         self.assertEqual(self.client.delete(f'/jobs/{track_job["id"]}').status_code, 200)
 
     def test_track_settings_and_playback_api(self):
-        response = self.client.patch("/tracks/settings", json={"loop": True})
+        response = self.client.patch("/tracks/settings", json={"loop": "all", "shuffle": True})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json["tracks"], {"loop": True})
+        self.assertEqual(response.json["tracks"], {"loop": "all", "shuffle": True})
         with state.database() as db:
             self.assertEqual(state.settings(db)["tracks"], response.json["tracks"])
         snapshot = json.loads(state.SNAPSHOT.read_text())
         self.assertEqual(snapshot["tracks"], response.json["tracks"])
-        for payload in ({"loop": 1}, {"shuffle": "yes"}, {}):
+        for payload in ({"loop": True}, {"loop": 1}, {"loop": "sometimes"},
+                        {"shuffle": "yes"}, {}):
             self.assertEqual(self.client.patch("/tracks/settings",
                                               json=payload).status_code, 400)
 
@@ -3311,7 +3316,11 @@ if __name__ == "__main__":
 class TrackHelperTest(unittest.TestCase):
     def test_settings_normalize(self):
         self.assertEqual(tracks.normalize({"loop": True, "shuffle": True}),
-                         {"loop": True})
+                         {"loop": "all", "shuffle": True})
+        self.assertEqual(tracks.normalize({"loop": False}),
+                         {"loop": "off", "shuffle": False})
+        self.assertEqual(tracks.normalize({"loop": "one", "shuffle": False}),
+                         {"loop": "one", "shuffle": False})
         self.assertEqual(tracks.normalize({"loop": 1, "shuffle": "yes"}),
                          tracks.defaults())
         self.assertEqual(tracks.normalize(None), tracks.defaults())

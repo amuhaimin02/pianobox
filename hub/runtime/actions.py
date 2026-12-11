@@ -2,7 +2,7 @@
 
 import secrets
 
-from . import bluetooth, recordings, state
+from . import bluetooth, recordings, state, tracks
 
 
 class ActionError(Exception):
@@ -75,8 +75,23 @@ def adjust_volume(source, delta):
     return update_setting("volumes", adjust)[source], changed
 
 
+def update_track_settings(changes):
+    return update_setting("tracks", lambda current: current | changes)
+
+
 def set_track_loop(loop=None):
-    return update_setting("tracks", lambda current: {"loop": not current["loop"] if loop is None else loop})
+    if loop is None:
+        modes = tracks.LOOP_MODES
+        return update_setting(
+            "tracks",
+            lambda current: current | {"loop": modes[(modes.index(current["loop"]) + 1) % len(modes)]})
+    return update_track_settings({"loop": loop})
+
+
+def set_track_shuffle(shuffle=None):
+    if shuffle is None:
+        return update_setting("tracks", lambda current: current | {"shuffle": not current["shuffle"]})
+    return update_track_settings({"shuffle": shuffle})
 
 
 def track_command(send, command, **arguments):

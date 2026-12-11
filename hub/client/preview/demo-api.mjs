@@ -84,10 +84,11 @@ const acts = [
   ...signed('track_seek', 'Skip in track', 'Tracks', [2, 5], ' s'),
   ...signed('track_speed', 'Track speed', 'Tracks', [0.05, 0.1], '×'),
   { id: 'track_speed_reset', label: 'Reset track speed', group: 'Tracks' },
-  { id: 'track_loop_toggle', label: 'Track loop on/off', group: 'Tracks' },
+  { id: 'track_loop_toggle', label: 'Cycle track loop', group: 'Tracks' },
   { id: 'track_repeat_a', label: 'Set repeat A', group: 'Tracks' },
   { id: 'track_repeat_b', label: 'Set repeat B', group: 'Tracks' },
   { id: 'track_repeat_clear', label: 'Clear repeat A–B', group: 'Tracks' },
+  { id: 'track_shuffle_toggle', label: 'Track shuffle on/off', group: 'Tracks' },
   { id: 'recording_toggle', label: 'Start or stop recording', group: 'Recordings' },
   { id: 'recording_play_pause', label: 'Play or pause take', group: 'Recordings' },
   { id: 'recording_stop', label: 'Stop take playback', group: 'Recordings' },
@@ -257,7 +258,71 @@ export function demoApi() {
   let track = { ...emptyTrack(), session: String(++playbackSession), id: tracks[0].id, duration: tracks[0].duration, loaded: true }
   let trackAt = 0
   let trackSpeed = 1
-  const trackSettings = { loop: false }
+  const trackSettings = { loop: 'off', shuffle: false }
+  let trackBag = []
+  let trackHistory = []
+  function shuffledIds(exclude) {
+    const ids = tracks.map(item => item.id).filter(id => id !== exclude)
+    for (let i = ids.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1))
+      ;[ids[i], ids[j]] = [ids[j], ids[i]]
+    }
+    return ids
+  }
+  function resetDemoQueue(current) {
+    trackHistory = []
+    trackBag = trackSettings.shuffle ? shuffledIds(current) : []
+  }
+  function demoDrawNext(current) {
+    if (trackSettings.shuffle) {
+      if (!trackBag.length) {
+        if (trackSettings.loop !== 'all') return null
+        trackBag = shuffledIds(current)
+        if (!trackBag.length) return current || null
+      }
+      const id = trackBag.shift()
+      if (current) trackHistory.push(current)
+      return id
+    }
+    const index = tracks.findIndex(item => item.id === current)
+    let next = index + 1
+    if (next >= tracks.length) {
+      if (trackSettings.loop !== 'all') return null
+      next = 0
+    }
+    return tracks[next]?.id ?? null
+  }
+  function demoTarget(direction, current) {
+    if (direction > 0) {
+      if (trackSettings.shuffle) {
+        if (!current) { trackHistory = []; trackBag = shuffledIds('') }
+        if (!trackBag.length) {
+          if (trackSettings.loop !== 'all') {
+            return trackSettings.loop === 'one' && tracks.length === 1 ? current || null : null
+          }
+          trackBag = shuffledIds(current)
+          if (!trackBag.length) return current || null
+        }
+        const id = trackBag.shift()
+        if (current) trackHistory.push(current)
+        return id
+      }
+      return demoDrawNext(current)
+    }
+    if (trackSettings.shuffle) {
+      while (trackHistory.length) {
+        const id = trackHistory.pop()
+        if (!tracks.some(item => item.id === id)) continue
+        if (current && current !== id) trackBag.unshift(current)
+        return id
+      }
+      return current || null
+    }
+    const index = tracks.findIndex(item => item.id === current)
+    if (index > 0) return tracks[index - 1].id
+    if (trackSettings.loop === 'all' && tracks.length) return tracks[tracks.length - 1].id
+    return current || null
+  }
   const peakCache = new Map()
   let recorderAt = 0
   let recorderId = ''
@@ -518,17 +583,37 @@ export function demoApi() {
   }
 
   function trackSnapshot() {
-    const snapshot = { ...track, speed: trackSpeed }
+    let snapshot = { ...track, speed: trackSpeed }
     if (!track.playing) return snapshot
-    const position = track.position + (now() - trackAt) * trackSpeed
+    let position = track.position + (now() - trackAt) * trackSpeed
     if (track.a !== null && track.b !== null && position >= track.b) {
       snapshot.position = track.a + (position - track.a) % (track.b - track.a)
-    } else if (trackSettings.loop && position >= track.duration) {
-      snapshot.position = position % track.duration
-    } else if (position >= track.duration) {
-      snapshot.position = track.duration
-      snapshot.playing = false
-    } else snapshot.position = position
+      return snapshot
+    }
+    let guard = 0
+    while (position >= snapshot.duration && snapshot.duration > 0 && guard++ < 100) {
+      if (trackSettings.loop === 'one') {
+        position %= snapshot.duration
+        break
+      }
+      const nextId = demoDrawNext(snapshot.id)
+      if (!nextId) {
+        position = snapshot.duration
+        snapshot.playing = false
+        break
+      }
+      const over = position - snapshot.duration
+      const item = tracks.find(entry => entry.id === nextId)
+      if (!item) break
+      track = {
+        ...emptyTrack(), session: String(++playbackSession), id: item.id, speed: trackSpeed,
+        playing: true, loaded: true, duration: item.duration, position: over,
+      }
+      trackAt = now()
+      snapshot = { ...track, speed: trackSpeed }
+      position = over
+    }
+    snapshot.position = position
     return snapshot
   }
 
@@ -684,8 +769,10 @@ export function demoApi() {
     if (data.session !== undefined && data.session !== track.session) {
       throw new Error('The track changed.')
     }
-    if (action === 'settings') Object.assign(trackSettings, data)
-    else if (action === 'play') {
+    if (action === 'settings') {
+      Object.assign(trackSettings, data)
+      if ('shuffle' in data) resetDemoQueue(track.id)
+    } else if (action === 'play') {
       const item = tracks.find(entry => entry.id === data.id)
       if (!item) return
       track = {
@@ -693,7 +780,29 @@ export function demoApi() {
         duration: item.duration,
       }
       trackAt = now()
-    } else if (action === 'stop') track = { ...emptyTrack(), speed: trackSpeed }
+      resetDemoQueue(item.id)
+    } else if (action === 'next' || action === 'previous') {
+      const direction = action === 'next' ? 1 : -1
+      const snap = trackSnapshot()
+      if (direction < 0 && snap.loaded && snap.position > 3) {
+        track = { ...snap, position: 0 }
+        trackAt = now()
+      } else {
+        const target = demoTarget(direction, snap.id)
+        if (!target) throw new Error(direction > 0 ? 'No next track.' : 'No previous track.')
+        const item = tracks.find(entry => entry.id === target)
+        if (!item) throw new Error(direction > 0 ? 'No next track.' : 'No previous track.')
+        track = {
+          ...emptyTrack(), session: String(++playbackSession), id: item.id, speed: trackSpeed,
+          playing: true, loaded: true, duration: item.duration,
+        }
+        trackAt = now()
+      }
+    } else if (action === 'stop') {
+      track = { ...emptyTrack(), speed: trackSpeed }
+      trackBag = []
+      trackHistory = []
+    }
     else if (action === 'speed') {
       const started = trackSnapshot()
       trackSpeed = Math.min(2, Math.max(.5, Number(data.speed) || 1))

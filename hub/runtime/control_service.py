@@ -105,6 +105,10 @@ def toggle_track_loop():
     return actions.set_track_loop()["loop"]
 
 
+def toggle_track_shuffle():
+    return actions.set_track_shuffle()["shuffle"]
+
+
 def set_track_mark(mark):
     playback = state.engine_status().get("track") or {}
     if not playback.get("id"):
@@ -325,6 +329,8 @@ def execute(event):
         reset_track_speed()
     elif effect == "track_loop":
         toggle_track_loop()
+    elif effect == "track_shuffle":
+        toggle_track_shuffle()
     elif effect == "track_repeat_a":
         set_track_mark("a")
     elif effect == "track_repeat_b":
