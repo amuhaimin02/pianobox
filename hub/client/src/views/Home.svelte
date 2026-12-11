@@ -15,6 +15,8 @@
   interface BluetoothSummary {
     available?: boolean
     devices: { name: string; connected: boolean }[]
+    player?: { status: string; position_ms: number
+      track: { duration_ms: number } } | null
   }
 
   const summary = createResource<{
@@ -86,6 +88,14 @@
   const bluetoothName = $derived(bluetoothDevices.length
     ? bluetoothDevices.map(device => device.name).join(', ')
     : bluetooth.data?.available === false || bluetooth.error ? 'Unavailable' : 'Bluetooth off')
+  const bluetoothSubtitle = $derived.by(() => {
+    const player = bluetooth.data?.player
+    if (player && player.track.duration_ms > 0) {
+      return duration(player.position_ms / 1000) + ' / ' + duration(player.track.duration_ms / 1000)
+    }
+    if (player) return duration(player.position_ms / 1000)
+    return bluetoothName
+  })
   let previousStreaming = hub.status?.bluetooth?.streaming
   $effect(() => {
     const value = hub.status?.bluetooth?.streaming
@@ -200,7 +210,7 @@
                 status={trackPlaying ? 'on' : 'off'}>
         {#if trackPlaying}<span class="sr-only">Track playing</span>{/if}
       </HomeTile>
-      <HomeTile to="/bluetooth" title="Bluetooth" icon={Bluetooth} subtitle={bluetoothName}
+      <HomeTile to="/bluetooth" title="Bluetooth" icon={Bluetooth} subtitle={bluetoothSubtitle}
                 status={bluetoothActive ? 'on' : 'off'}>
         {#if bluetoothActive}<span class="sr-only">Device connected</span>{/if}
       </HomeTile>

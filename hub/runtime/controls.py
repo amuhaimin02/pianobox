@@ -151,6 +151,12 @@ def _build_actions():
                 "bluetooth_pair"),
         _action("bluetooth_disconnect", "Disconnect device", "Bluetooth", 112,
                 "bluetooth_disconnect"),
+        _action("bluetooth_play_pause", "Play or pause Bluetooth device", "Bluetooth", 113,
+                "bluetooth_play_pause"),
+        _action("bluetooth_next", "Next track on Bluetooth device", "Bluetooth", 114,
+                "bluetooth_next"),
+        _action("bluetooth_previous", "Previous track on Bluetooth device", "Bluetooth", 115,
+                "bluetooth_previous"),
     ))
     actions.append(_action("panic", "Clear stuck notes", "System", 5, "panic"))
     return actions

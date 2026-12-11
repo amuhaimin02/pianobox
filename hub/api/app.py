@@ -786,6 +786,17 @@ def create_app():
             abort(409, str(error))
         return jsonify(bluetooth_payload(shared_status(), bt_status))
 
+    @app.post("/bluetooth/player")
+    def bluetooth_player():
+        action = object_payload().get("action")
+        if action not in bluetooth.MEDIA_ACTIONS:
+            abort(400, INVALID_REQUEST)
+        try:
+            bt_status = bluetooth.media_control(action)
+        except bluetooth.BluetoothError as error:
+            abort(409, str(error))
+        return jsonify(bluetooth_payload(shared_status(), bt_status))
+
     @app.route("/velocity", methods=("GET", "POST"))
     def velocity():
         try:

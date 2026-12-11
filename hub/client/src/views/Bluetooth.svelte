@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { Bluetooth, BluetoothOff } from '@lucide/svelte'
+  import { Bluetooth, BluetoothOff, FastForward, LoaderCircle, Pause, Play, Rewind, SkipBack, SkipForward, X } from '@lucide/svelte'
   import Card from '../components/Card.svelte'
+  import DialogActions from '../components/DialogActions.svelte'
+  import Modal from '../components/Modal.svelte'
+  import NowPlaying from '../components/NowPlaying.svelte'
   import CardState from '../components/CardState.svelte'
   import ConfirmButton from '../components/ConfirmButton.svelte'
   import VolumeField from '../components/VolumeField.svelte'
@@ -9,10 +12,15 @@
   import { createResource, inform, problem, watchError, write } from '../state.svelte.ts'
 
   interface Device { id: string; name: string; connected: boolean }
-  interface HeroHint { lead: string; name: string; tail: string }
+  interface BluetoothPlayer {
+    status: string; position_ms: number; repeat: string; shuffle: string
+    track: { title: string; artist: string; album: string; genre: string
+      duration_ms: number; number_of_tracks: number; track_number: number }
+  }
   interface BluetoothData {
     available: boolean; powered: boolean; pairing: boolean; pairing_seconds: number; streaming: boolean
-    devices: Device[]; connected: Device | null; message: string; adapter_name: string
+    devices: Device[]; connected: Device | null; player: BluetoothPlayer | null
+    message: string; adapter_name: string
     midi: { available: boolean; pairing: boolean
       connected: { name: string } | null; sending: boolean; message: string }
   }
@@ -23,37 +31,21 @@
   const unavailable = $derived(Boolean(data.data && !data.data.available))
   const unavailableMessage = $derived(
     data.data?.message?.trim() || 'Bluetooth isn’t available on this device.')
-  const hint = $derived.by<HeroHint | null>(() => {
-    const value = data.data
-    if (!value || !value.available) return null
-    if (!value.powered) return { lead: 'Turn on Bluetooth above to pair.', name: '', tail: '' }
-    if (value.pairing) {
-      return {
-        lead: 'Visible to other devices as ',
-        name: value.adapter_name,
-        tail: ' and as a MIDI device for 2 minutes. Tap to stop.',
-      }
-    }
-    if (value.connected) {
-      return { lead: 'Connected to ', name: value.connected.name, tail: '. Tap to disconnect.' }
-    }
-    if (value.midi.connected) {
-      return {
-        lead: 'MIDI connected to ',
-        name: value.midi.connected.name,
-        tail: '. Tap to pair audio.',
-      }
-    }
-    return { lead: 'Hidden from other devices. Tap to pair.', name: '', tail: '' }
-  })
-  const heroLabel = $derived.by(() => {
+  const pairing = $derived(Boolean(data.data?.pairing))
+  const connectedDevice = $derived(data.data?.connected ?? null)
+  const actionLabel = $derived(pairing ? 'Stop pairing' : connectedDevice ? 'Disconnect' : 'Pair')
+  const actionAria = $derived.by(() => {
     const value = data.data
     if (!value || !value.available) return 'Bluetooth is unavailable'
-    if (!value.powered) return 'Turn on Bluetooth to pair'
-    if (value.pairing) return 'Stop pairing'
+    if (value.pairing) {
+      return 'Stop pairing. Visible to other devices as ' + value.adapter_name
+        + ' and as a MIDI device for 2 minutes.'
+    }
     if (value.connected) return 'Disconnect ' + value.connected.name
-    return 'Start pairing'
+    if (!value.powered) return 'Turn on Bluetooth to pair'
+    return 'Start pairing for 2 minutes'
   })
+  let disconnectOpen = $state(false)
   const alert = $derived.by(() => {
     const value = data.data
     if (!value || !value.available) return ''
@@ -101,7 +93,7 @@
     }
   }
 
-  async function hero() {
+  async function mainAction() {
     const value = data.data
     if (!value?.powered) return
     try {
@@ -109,8 +101,7 @@
         await change('cancel')
         inform('Pairing stopped. No longer visible to other devices.')
       } else if (value.connected) {
-        await change('disconnect', { id: value.connected.id })
-        inform(value.connected.name + ' disconnected.')
+        disconnectOpen = true
       } else {
         await change('pair')
         inform('Pairing started. Visible to other devices for 2 minutes.')
@@ -120,9 +111,27 @@
     }
   }
 
+  async function confirmDisconnect() {
+    const device = data.data?.connected
+    if (!device) return
+    try {
+      await change('disconnect', { id: device.id })
+      disconnectOpen = false
+      inform(device.name + ' disconnected.')
+    } catch (error) {
+      problem(error)
+    }
+  }
+
   async function forget(device: Device) {
     await change('forget', { id: device.id })
     inform('Pairing removed for ' + device.name + '.')
+  }
+  const player = $derived(data.data?.player ?? null)
+  const playerPlaying = $derived(player?.status === 'playing'
+    || player?.status === 'forward-seek' || player?.status === 'reverse-seek')
+  function playerControl(action: string) {
+    void change('player', { action }).catch(problem)
   }
 </script>
 
@@ -141,30 +150,56 @@
         </span>
       </Switch>
 
-      <div class="bluetooth-hero">
-        <button type="button" class="bluetooth-toggle"
-                class:active={powered} class:pairing={data.data?.pairing}
-                aria-label={hint ? undefined : heroLabel}
-                aria-describedby={unavailable ? 'bluetooth-unavailable' : undefined}
-                disabled={unavailable || !data.data || !powered || busy} onclick={hero}>
-          <span class="bluetooth-ripple" aria-hidden="true"></span>
-          <span class="bluetooth-ripple" aria-hidden="true"></span>
-          <Bluetooth aria-hidden="true" />
-          <span class="bluetooth-status">
-            {#if hint}
-              <span class="bluetooth-state">
-                {hint.lead}{#if hint.name}<strong class="bluetooth-device">{hint.name}</strong>{/if}{hint.tail}
-              </span>
-            {/if}
-            {#if data.data?.connected && data.data?.midi.connected}
-              <span class="bluetooth-device">MIDI · {data.data.midi.connected.name}</span>
-            {/if}
-          </span>
+      <div class="bt-action-wrap">
+        <button type="button" class="primary bt-action"
+                disabled={unavailable || !data.data || !powered || busy}
+                aria-label={actionAria} onclick={mainAction}>
+          {#if pairing}
+            <LoaderCircle class="button-icon spinner" aria-hidden="true" />
+          {:else}
+            <Bluetooth class="button-icon" aria-hidden="true" />
+          {/if}
+          {actionLabel}
         </button>
+        {#if connectedDevice}
+          <p class="bt-connected">Connected to <strong>{connectedDevice.name}</strong></p>
+        {/if}
       </div>
 
-      {#if data.data?.available}
-        <p class="card-note">The built-in MIDI link lets a MIDI app play or receive notes from this device.</p>
+      {#if player}
+        <div class="bt-player">
+          <NowPlaying title={player.track.title} emptyText="Unknown title"
+                      position={player.position_ms / 1000}
+                      duration={player.track.duration_ms / 1000} />
+          {#if player.track.duration_ms > 0}
+            <input class="bt-progress" type="range" min="0" max={player.track.duration_ms} step="1"
+                   value={player.position_ms} disabled aria-label="Bluetooth playback position"
+                   style:--progress={(Math.min(100, player.position_ms / player.track.duration_ms * 100)) + '%'} />
+          {/if}
+          <div class="bt-transport" role="group" aria-label="Bluetooth playback controls">
+            <button type="button" class="bt-command" aria-label="Previous track on Bluetooth device"
+                    disabled={busy} onclick={() => playerControl('previous')}>
+              <SkipBack aria-hidden="true" />
+            </button>
+            <button type="button" class="bt-command" aria-label="Rewind Bluetooth playback"
+                    disabled={busy} onclick={() => playerControl('rewind')}>
+              <Rewind aria-hidden="true" />
+            </button>
+            <button type="button" class="bt-command primary"
+                    aria-label={playerPlaying ? 'Pause Bluetooth playback' : 'Play Bluetooth playback'}
+                    disabled={busy} onclick={() => playerControl('play-pause')}>
+              {#if playerPlaying}<Pause aria-hidden="true" />{:else}<Play aria-hidden="true" />{/if}
+            </button>
+            <button type="button" class="bt-command" aria-label="Fast forward Bluetooth playback"
+                    disabled={busy} onclick={() => playerControl('fast-forward')}>
+              <FastForward aria-hidden="true" />
+            </button>
+            <button type="button" class="bt-command" aria-label="Next track on Bluetooth device"
+                    disabled={busy} onclick={() => playerControl('next')}>
+              <SkipForward aria-hidden="true" />
+            </button>
+          </div>
+        </div>
       {/if}
 
       {#if unavailable}
@@ -207,42 +242,30 @@
       {/if}
     </Card>
   </div>
+
+  <Modal bind:open={disconnectOpen} title="Disconnect device?"
+         description={'Stop the Bluetooth connection to ' + (connectedDevice?.name ?? 'this device')
+           + '? It stays paired.'}
+         {busy} alert dismissible={false}>
+    <DialogActions>
+      <button type="button" disabled={busy} onclick={() => disconnectOpen = false}>
+        <X class="button-icon" aria-hidden="true" />
+        Cancel
+      </button>
+      <button class="danger" type="button" disabled={busy} onclick={confirmDisconnect}>
+        <BluetoothOff class="button-icon" aria-hidden="true" />
+        {busy ? 'Working…' : 'Disconnect'}
+      </button>
+    </DialogActions>
+  </Modal>
 </section>
 
 <style>
 :global(.bluetooth-card) { align-content: start; }
-.bluetooth-hero { padding: .4rem 0 .2rem; text-align: center; }
-.bluetooth-toggle {
-  position: relative; display: flex; flex-direction: column;
-  align-items: center; justify-content: center; gap: .55rem;
-  width: 100%; min-height: clamp(8.5rem, 22vw, 10.5rem); padding: .85rem 1rem;
-  border-radius: calc(var(--radius) + 6px); overflow: hidden;
-  background: var(--surface-hover); color: var(--muted);
-}
-.bluetooth-toggle.active { background: var(--accent-soft); color: var(--accent); }
-.bluetooth-toggle:hover:not(:disabled) { background: var(--surface-raised); }
-.bluetooth-toggle.active:hover:not(:disabled) {
-  background: color-mix(in srgb, var(--accent) 16%, var(--surface));
-}
-.bluetooth-toggle:disabled { opacity: .45; }
-.bluetooth-toggle :global(svg) {
-  position: relative; z-index: 1; flex: none;
-  width: 3.3rem; height: 3.3rem; stroke-width: 1.55;
-}
-.bluetooth-ripple {
-  position: absolute; left: 50%; top: 50%; width: 7rem; height: 7rem;
-  margin: -3.5rem 0 0 -3.5rem; border-radius: 50%;
-  border: 2px solid color-mix(in srgb, var(--accent) 55%, transparent);
-  opacity: 0; pointer-events: none;
-}
-.bluetooth-toggle.pairing .bluetooth-ripple {
-  animation: bluetooth-ripple 1.8s ease-out infinite;
-}
-.bluetooth-toggle.pairing .bluetooth-ripple:nth-of-type(2) { animation-delay: .9s; }
-@keyframes bluetooth-ripple {
-  from { opacity: .8; transform: scale(.55); }
-  to { opacity: 0; transform: scale(2.2); }
-}
+.bt-action-wrap { display: grid; gap: .35rem; }
+.bt-connected { margin: 0; color: var(--muted); font-size: .9rem; }
+.bt-action { width: 100%; min-height: 3.4rem; font-size: 1.05rem; }
+.bt-action :global(svg) { width: 1.2rem; height: 1.2rem; }
 .bluetooth-unavailable {
   display: flex; align-items: flex-start; gap: .5rem;
   padding: .6rem .7rem; border-radius: var(--radius-sm);
@@ -252,18 +275,15 @@
 .bluetooth-unavailable :global(svg) {
   flex: none; width: 1.1rem; height: 1.1rem; margin-top: .12rem; stroke-width: 1.8;
 }
-.bluetooth-status {
-  position: relative; z-index: 1;
-  display: flex; flex-wrap: wrap; align-items: baseline; justify-content: center;
-  gap: .1rem .55rem; max-width: 100%;
+.bt-player { display: flex; flex-direction: column; gap: .45rem; }
+.bt-progress { cursor: default; }
+.bt-transport { display: grid; grid-template-columns: repeat(5, minmax(0, 1fr)); gap: .45rem; }
+.bt-command {
+  width: 100%; min-height: 2.9rem; padding: 0;
+  background: var(--surface-hover); color: var(--ink);
 }
-.bluetooth-state {
-  max-width: 28rem; color: var(--muted); font-size: .9rem; line-height: 1.4;
-  font-weight: var(--weight-bold); letter-spacing: .02em; overflow-wrap: anywhere;
-}
-.bluetooth-device {
-  max-width: 100%; color: var(--ink); font-size: .95rem; font-weight: var(--weight-bold);
-  overflow-wrap: anywhere;
-}
-.bluetooth-state .bluetooth-device { font-size: 1em; }
+.bt-command:hover:not(:disabled) { background: var(--surface-raised); }
+.bt-command :global(svg) { width: 1.15rem; height: 1.15rem; stroke-width: 1.9; }
+.bt-command.primary { background: var(--accent); color: var(--on-accent); }
+.bt-command.primary:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent); }
 </style>

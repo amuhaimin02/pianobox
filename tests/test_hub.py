@@ -1259,6 +1259,72 @@ class HubTest(unittest.TestCase):
                 "/bluetooth/forget", json={"id": address}).status_code, 200)
             cue.assert_called_once_with("success")
 
+    def test_bluetooth_player_endpoint(self):
+        status = {"available": True, "powered": True, "discoverable": False,
+                  "pairable": False, "pairing": False, "adapter_name": "PianoBox Audio",
+                  "devices": [], "connected": None, "message": "",
+                  "player": {"status": "playing", "position_ms": 1000, "repeat": "off",
+                             "shuffle": "off",
+                             "track": {"title": "Song", "artist": "Band", "album": "",
+                                       "genre": "", "duration_ms": 200000,
+                                       "number_of_tracks": 0, "track_number": 0}}}
+        playback = {"available": True, "message": "", "outputs": [], "inputs": [],
+                    "bluetooth": {"available": True, "streaming": True, "bridge": True}}
+        with patch.object(app.bluetooth, "media_control", return_value=status) as control, \
+                patch.object(app, "engine_status", return_value=playback):
+            response = self.client.post("/bluetooth/player", json={"action": "next"})
+        self.assertEqual(response.status_code, 200)
+        control.assert_called_once_with("next")
+        self.assertEqual(response.json["player"]["track"]["title"], "Song")
+        with patch.object(app.bluetooth, "media_control") as control, \
+                patch.object(app, "engine_status", return_value=playback):
+            self.assertEqual(self.client.post(
+                "/bluetooth/player", json={"action": "skip"}).status_code, 400)
+        control.assert_not_called()
+        with patch.object(app.bluetooth, "media_control",
+                          side_effect=bluetooth.BluetoothError("No media player.")):
+            self.assertEqual(self.client.post(
+                "/bluetooth/player", json={"action": "play"}).status_code, 409)
+
+    def test_bluetooth_players_parse(self):
+        objects = {
+            "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/player0": {
+                "org.bluez.MediaPlayer1": {
+                    "Device": "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF",
+                    "Status": "paused", "Position": 42000, "Repeat": "alltracks",
+                    "Shuffle": "off",
+                    "Track": {"Title": "Song", "Artist": "Band", "Album": "Record",
+                              "Duration": 180000, "TrackNumber": 3, "NumberOfTracks": 9},
+                }},
+            "/org/bluez/hci0/dev_11_22_33_44_55_66/player0": {
+                "org.bluez.MediaPlayer1": {"Status": "playing", "Position": 0, "Track": {}}},
+            "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF": {"org.bluez.Device1": {}},
+        }
+        players = bluetooth._players(objects)
+        self.assertEqual(len(players), 2)
+        chosen = bluetooth._player_for(objects, "AA:BB:CC:DD:EE:FF")
+        self.assertEqual(chosen["status"], "paused")
+        self.assertEqual(chosen["position_ms"], 42000)
+        self.assertEqual(chosen["track"]["title"], "Song")
+        self.assertEqual(chosen["track"]["duration_ms"], 180000)
+        self.assertEqual(chosen["track"]["track_number"], 3)
+        self.assertIsNone(bluetooth._player_for({}, "AA:BB:CC:DD:EE:FF"))
+
+    def test_control_service_bluetooth_media_shortcuts(self):
+        with patch.object(control_service.bluetooth, "media_control") as control, \
+                patch.object(control_service, "_cue") as cue:
+            for identifier in ("bluetooth_play_pause", "bluetooth_next", "bluetooth_previous"):
+                control_service.execute({"code": controls.ACTION_BY_ID[identifier]["code"]})
+        self.assertEqual(control.call_args_list,
+                         [call("play-pause"), call("next"), call("previous")])
+        cue.assert_not_called()
+        with patch.object(control_service.bluetooth, "media_control",
+                          side_effect=bluetooth.BluetoothError("No media player.")), \
+                patch.object(control_service, "_cue") as cue:
+            control_service.execute(
+                {"code": controls.ACTION_BY_ID["bluetooth_next"]["code"]})
+        cue.assert_called_once_with("error")
+
     def test_controls_expose_defaults_and_pedals(self):
         data = self.client.get("/settings/controls").json
         self.assertEqual([item["id"] for item in data["actions"]], [item["id"] for item in controls.ACTIONS])
@@ -1268,7 +1334,7 @@ class HubTest(unittest.TestCase):
         codes = [action["code"] for action in controls.ACTIONS]
         self.assertEqual(len(codes), len(set(codes)))
         self.assertLessEqual(len(controls.ACTIONS), 128)
-        self.assertEqual(len(controls.ACTIONS), 66)
+        self.assertEqual(len(controls.ACTIONS), 69)
         with state.database() as db:
             values = state.settings(db)
         self.assertEqual(values["controls"], controls.default_controls())

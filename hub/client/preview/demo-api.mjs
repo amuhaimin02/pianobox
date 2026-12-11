@@ -100,6 +100,9 @@ const acts = [
   { id: 'bluetooth_power_toggle', label: 'Bluetooth on/off', group: 'Bluetooth' },
   { id: 'bluetooth_pair_toggle', label: 'Pair or stop pairing', group: 'Bluetooth' },
   { id: 'bluetooth_disconnect', label: 'Disconnect device', group: 'Bluetooth' },
+  { id: 'bluetooth_play_pause', label: 'Play or pause Bluetooth device', group: 'Bluetooth' },
+  { id: 'bluetooth_next', label: 'Next track on Bluetooth device', group: 'Bluetooth' },
+  { id: 'bluetooth_previous', label: 'Previous track on Bluetooth device', group: 'Bluetooth' },
   { id: 'panic', label: 'Clear stuck notes', group: 'System' },
 ]
 const pedals = [{ cc: 64, name: 'Sustain pedal' }, { cc: 66, name: 'Sostenuto pedal' }, { cc: 67, name: 'Soft pedal' }]
@@ -469,6 +472,13 @@ export function demoApi() {
       { id: 'kitchen-speaker', name: 'Kitchen speaker', connected: false },
     ],
     connected: { id: 'living-room', name: 'Living room speaker' },
+    player: {
+      status: 'playing', position_ms: 65000, repeat: 'off', shuffle: 'off',
+      track: {
+        title: 'Blue in Green', artist: 'Demo Trio', album: 'Rehearsal',
+        genre: 'Jazz', duration_ms: 331000, number_of_tracks: 3, track_number: 1,
+      },
+    },
     message: '', adapter_name: 'PianoBox Audio',
     engine: { available: true, message: '' },
     midi: { available: true, pairing: false, connected: null, sending: false, message: '' },
@@ -980,6 +990,7 @@ export function demoApi() {
       if (!bt.powered) {
         bt.streaming = false
         bt.connected = null
+        bt.player = null
         bt.devices.forEach(item => { item.connected = false })
       }
       return bt
@@ -989,9 +1000,28 @@ export function demoApi() {
       if (device) device.connected = false
       bt.connected = null
       bt.streaming = false
+      bt.player = null
       return bt
     }
     if (path === '/bluetooth/forget') { bt.devices = bt.devices.filter(item => item.id !== data.id); return bt }
+    if (path === '/bluetooth/player') {
+      if (!bt.player) throw new Error('The connected device isn’t playing media, so it can’t be controlled.')
+      const titles = ['Blue in Green', 'Take Five (demo)', 'Autumn Leaves (demo)']
+      if (data.action === 'play-pause') {
+        bt.player.status = bt.player.status === 'playing' ? 'paused' : 'playing'
+      } else if (data.action === 'pause') bt.player.status = 'paused'
+      else if (data.action === 'play') bt.player.status = 'playing'
+      else if (data.action === 'stop') bt.player.status = 'stopped'
+      else if (data.action === 'next' || data.action === 'previous') {
+        const step = data.action === 'next' ? 1 : titles.length - 1
+        const nextNumber = ((bt.player.track.track_number - 1 + step) % titles.length) + 1
+        bt.player.track = { ...bt.player.track, title: titles[nextNumber - 1], track_number: nextNumber }
+        bt.player.position_ms = 0
+        bt.player.status = 'playing'
+      } else if (data.action === 'fast-forward') bt.player.status = 'forward-seek'
+      else if (data.action === 'rewind') bt.player.status = 'reverse-seek'
+      return bt
+    }
     if (path.startsWith('/tracks/')) return controlTrack(path.split('/').at(-1), data, method)
     if (path.startsWith('/recordings/')) return controlTake(path, data, method)
     const job = path.match(/^\/jobs\/([^/]+)$/)

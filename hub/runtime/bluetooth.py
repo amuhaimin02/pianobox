@@ -13,6 +13,9 @@ PAIRING_SECONDS = 120
 BLUEZ = "org.bluez"
 ADAPTER_INTERFACE = "org.bluez.Adapter1"
 DEVICE_INTERFACE = "org.bluez.Device1"
+MEDIA_PLAYER_INTERFACE = "org.bluez.MediaPlayer1"
+MEDIA_ACTIONS = ("play", "pause", "play-pause", "stop", "next", "previous",
+                 "fast-forward", "rewind")
 OBJECT_MANAGER = "org.freedesktop.DBus.ObjectManager"
 PROPERTIES = "org.freedesktop.DBus.Properties"
 DBUS_TIMEOUT = 2.0
@@ -31,6 +34,7 @@ def _service_error(error):
         "org.bluez.Error.NotReady": "Bluetooth is still starting.",
         "org.bluez.Error.Failed": "Bluetooth couldn’t complete that request. Try again.",
         "org.bluez.Error.NotAuthorized": "The Hub doesn’t have permission to use Bluetooth.",
+        "org.bluez.Error.NotSupported": "The connected device doesn’t support that control.",
     }
     return names.get(error.get_dbus_name(), "Bluetooth is unavailable.")
 
@@ -90,6 +94,60 @@ def _devices(objects, adapter_path):
     return devices
 
 
+def _players(objects):
+    players = []
+    for path, interfaces in objects.items():
+        properties = interfaces.get(MEDIA_PLAYER_INTERFACE)
+        if properties is None:
+            continue
+        track = properties.get("Track") or {}
+
+        def text(key):
+            value = track.get(key)
+            return str(value) if value is not None else ""
+
+        def number(key):
+            try:
+                return int(track.get(key) or 0)
+            except (TypeError, ValueError):
+                return 0
+
+        try:
+            position = int(properties.get("Position") or 0)
+        except (TypeError, ValueError):
+            position = 0
+        players.append({
+            "path": str(path),
+            "device": str(properties.get("Device") or ""),
+            "name": str(properties.get("Name") or ""),
+            "status": str(properties.get("Status") or ""),
+            "position_ms": position,
+            "repeat": str(properties.get("Repeat") or ""),
+            "shuffle": str(properties.get("Shuffle") or ""),
+            "track": {
+                "title": text("Title"),
+                "artist": text("Artist"),
+                "album": text("Album"),
+                "genre": text("Genre"),
+                "duration_ms": number("Duration"),
+                "number_of_tracks": number("NumberOfTracks"),
+                "track_number": number("TrackNumber"),
+            },
+        })
+    players.sort(key=lambda item: item["path"])
+    return players
+
+
+def _player_for(objects, address=""):
+    players = _players(objects)
+    if address:
+        marker = "dev_" + str(address).replace(":", "_").upper()
+        for player in players:
+            if marker in player["path"] or marker in player["device"]:
+                return player
+    return players[0] if players else None
+
+
 def _unavailable(message):
     return {
         "available": False,
@@ -100,6 +158,7 @@ def _unavailable(message):
         "adapter_name": ADAPTER_NAME,
         "devices": [],
         "connected": None,
+        "player": None,
         "message": message,
     }
 
@@ -139,6 +198,7 @@ def status():
         "adapter_name": str(adapter.get("Alias") or adapter.get("Name") or ADAPTER_NAME),
         "devices": devices,
         "connected": connected,
+        "player": _player_for(objects, connected["id"] if connected else ""),
         "message": "",
     }
 
@@ -231,4 +291,33 @@ def forget(address):
             pass
     _call(bus, BLUEZ, adapter_path, ADAPTER_INTERFACE, "RemoveDevice", "o",
           (dbus.ObjectPath(device["path"]),))
+    return status()
+
+
+def media_control(action, address=None):
+    """Send an AVRCP transport command to the connected device's media player."""
+    if action not in MEDIA_ACTIONS:
+        raise BluetoothError("Choose a playback control.")
+    if dbus is None:
+        raise BluetoothError("Bluetooth isn’t set up on this device.")
+    bus = _bus()
+    objects = _objects(bus)
+    if address is None:
+        try:
+            adapter_path, _adapter_props = _adapter(objects)
+        except BluetoothError:
+            adapter_path = ""
+        connected = next(
+            (item for item in _devices(objects, adapter_path) if item["connected"]), None)
+        address = connected["id"] if connected else ""
+    player = _player_for(objects, address)
+    if player is None:
+        raise BluetoothError("The connected device isn’t playing media, so it can’t be controlled.")
+    methods = {"play": "Play", "pause": "Pause", "stop": "Stop", "next": "Next",
+               "previous": "Previous", "fast-forward": "FastForward", "rewind": "Rewind"}
+    if action == "play-pause":
+        method = "Pause" if player["status"] == "playing" else "Play"
+    else:
+        method = methods[action]
+    _call(bus, BLUEZ, player["path"], MEDIA_PLAYER_INTERFACE, method)
     return status()

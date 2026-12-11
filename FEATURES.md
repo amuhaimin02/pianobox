@@ -52,7 +52,7 @@ recognized chord leave the display unchanged and do not interrupt that
 fade-out. Fades respect reduced-motion preferences.
 
 Home tiles show metronome tempo, track and recording counts or playback time,
-connected Bluetooth devices, and today's practice time. The Recordings tile
+Bluetooth playback time (or the connected device), and today's practice time. The Recordings tile
 blinks red during capture. The top-bar **Volume** panel on every page offers
 master volume, active source controls for live play, tracks, metronome, and
 Bluetooth audio, and **Clear stuck notes** (MIDI panic). Recording playback
@@ -223,9 +223,15 @@ support is unavailable, with the controls disabled.
 
 - **PianoBox Audio** receives Bluetooth playback from a phone, tablet, or
   computer. It mixes with the other audio sources through its own volume
-  control. The page offers power, a pairing or disconnect button, and a
+  control. The page offers power, a **Pair**/**Stop pairing**/**Disconnect**
+  button (disconnecting asks for confirmation first), and a
   remembered device list with **Remove pairing**. Bluetooth audio is for
   playback and adds latency.
+- When the connected device reports its playback, the Bluetooth page shows
+  the current track title, playback time, and a position slider, with **Previous**, **Rewind**, **Play/Pause**, **Fast forward**, and
+  **Next** controls for that device's playback. These controls act on the
+  phone, tablet, or computer — PianoBox's own tracks are controlled on the
+  Tracks page. Availability depends on the connected device and app.
 - **PianoBox MIDI** is the BLE MIDI service available while Bluetooth is on.
   It is not started when Bluetooth support was disabled at install or when
   BlueZ has no Bluetooth adapter, so an unavailable adapter does not retry in
@@ -259,7 +265,8 @@ original velocities.
 Shortcut actions cover master and source volume, metronome on/off, tap tempo,
 tempo steps, beats and the next click sound, presets 1–8 and next/previous, transpose
 steps and reset, track transport (including previous/next)/speed/loop/shuffle/repeat, recording transport and
-Auto-record, Bluetooth, and clear stuck notes (MIDI panic). Positive and negative
+Auto-record, Bluetooth power/pairing and Bluetooth playback (play or pause,
+next, previous), and clear stuck notes (MIDI panic). Positive and negative
 steps are separately assignable.
 
 At audio startup, PianoBox queries the output device's buffer limits without

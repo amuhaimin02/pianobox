@@ -109,6 +109,13 @@ def toggle_track_shuffle():
     return actions.set_track_shuffle()["shuffle"]
 
 
+def bluetooth_media(action):
+    try:
+        bluetooth.media_control(action)
+    except bluetooth.BluetoothError:
+        _cue("error")
+
+
 def set_track_mark(mark):
     playback = state.engine_status().get("track") or {}
     if not playback.get("id"):
@@ -355,6 +362,12 @@ def execute(event):
         toggle_bluetooth_pairing()
     elif effect == "bluetooth_disconnect":
         disconnect_bluetooth()
+    elif effect == "bluetooth_play_pause":
+        bluetooth_media("play-pause")
+    elif effect == "bluetooth_next":
+        bluetooth_media("next")
+    elif effect == "bluetooth_previous":
+        bluetooth_media("previous")
     elif effect == "panic":
         panic()
 
