@@ -7,6 +7,7 @@ import os
 import re
 import secrets
 import shutil
+import threading
 import time
 import zlib
 from io import BytesIO
@@ -31,7 +32,7 @@ from runtime.performance import (BUFFER_SIZES, PERIOD_COUNTS, POLYPHONIES,
 from runtime.state import (RECORDINGS, LIBRARIES, TRACKS, WORK, connect, database,
                            engine, engine_status, instruments, preset_rows,
                            recording_rows, resource_revisions, save_settings, settings,
-                           sync_engine_state, track_rows)
+                           settings_subset, sync_engine_state, track_rows)
 
 CHUNK = 4 * 1024 * 1024
 GAIN_MIN_DB = -20
@@ -109,7 +110,7 @@ def create_app():
 
     @app.before_request
     def require_session():
-        if not auth.required() or request.path in PUBLIC_PATHS:
+        if request.path in PUBLIC_PATHS or not auth.required():
             return None
         if auth.session_valid(request.cookies.get(auth.COOKIE, "")):
             return None
@@ -198,9 +199,10 @@ def create_app():
     def instrument_list():
         with database() as db:
             suggestions = db.execute(
-                "SELECT id,instrument,status,message,result FROM jobs "
-                "WHERE kind='suggest_gain' AND instrument IS NOT NULL "
-                "ORDER BY created,rowid").fetchall()
+                "SELECT id,instrument,status,message,result FROM ("
+                "SELECT id,instrument,status,message,result,"
+                " ROW_NUMBER() OVER (PARTITION BY instrument ORDER BY created DESC, rowid DESC) AS rn "
+                "FROM jobs WHERE kind='suggest_gain' AND instrument IS NOT NULL) WHERE rn=1").fetchall()
             usage = {}
             for row in db.execute(
                 "SELECT ps.instrument,p.name FROM preset_slots ps "
@@ -309,6 +311,17 @@ def create_app():
     def track_action(track):
         moved_from = None
         moved_to = None
+        if request.method == "DELETE":
+            with database() as db:
+                row = db.execute("SELECT * FROM tracks WHERE id=?", (track,)).fetchone()
+            if row is None:
+                abort(404, "This track no longer exists.")
+            playback = engine_status().get("track") or {}
+            if playback.get("id") == track or playback.get("pending") == track:
+                try:
+                    engine("track-stop")
+                except (OSError, ValueError):
+                    pass
         with database(write=True) as db:
             row = db.execute("SELECT * FROM tracks WHERE id=?", (track,)).fetchone()
             if row is None:
@@ -319,12 +332,6 @@ def create_app():
                     abort(400, ERROR_MESSAGES["track-name"])
                 db.execute("UPDATE tracks SET name=? WHERE id=?", (name, track))
             else:
-                playback = engine_status().get("track") or {}
-                if playback.get("id") == track or playback.get("pending") == track:
-                    try:
-                        engine("track-stop")
-                    except (OSError, ValueError):
-                        pass
                 source = TRACKS / row["file"]
                 if source.name != row["file"]:
                     abort(404, "This track no longer exists.")
@@ -668,7 +675,7 @@ def create_app():
 
     @app.get("/metronome")
     def metronome_state():
-        playback = engine_status()
+        playback = shared_status()
         with database() as db:
             config = settings(db)["metronome"]
         return jsonify(metronome=config, enabled=bool(playback.get("metronome")),
@@ -727,23 +734,23 @@ def create_app():
 
     @app.get("/bluetooth")
     def bluetooth_state():
-        return jsonify(bluetooth_payload())
+        return jsonify(bluetooth_payload(shared_status()))
 
     @app.post("/bluetooth/pair")
     def bluetooth_pair():
         try:
-            actions.bluetooth_action(play_cue, bluetooth.start_pairing)
+            bt_status = actions.bluetooth_action(play_cue, bluetooth.start_pairing)
         except bluetooth.BluetoothError as error:
             abort(503, str(error))
-        return jsonify(bluetooth_payload())
+        return jsonify(bluetooth_payload(shared_status(), bt_status))
 
     @app.post("/bluetooth/cancel")
     def bluetooth_cancel():
         try:
-            actions.bluetooth_action(play_cue, bluetooth.cancel_pairing)
+            bt_status = actions.bluetooth_action(play_cue, bluetooth.cancel_pairing)
         except bluetooth.BluetoothError as error:
             abort(503, str(error))
-        return jsonify(bluetooth_payload())
+        return jsonify(bluetooth_payload(shared_status(), bt_status))
 
     @app.post("/bluetooth/power")
     def bluetooth_power():
@@ -752,28 +759,28 @@ def create_app():
         if not isinstance(enabled, bool):
             abort(400, INVALID_REQUEST)
         try:
-            actions.bluetooth_action(play_cue, bluetooth.set_powered, enabled)
+            bt_status = actions.bluetooth_action(play_cue, bluetooth.set_powered, enabled)
         except bluetooth.BluetoothError as error:
             abort(503, str(error))
-        return jsonify(bluetooth_payload())
+        return jsonify(bluetooth_payload(shared_status(), bt_status))
 
     @app.post("/bluetooth/disconnect")
     def bluetooth_disconnect():
         payload = object_payload()
         try:
-            actions.bluetooth_action(play_cue, bluetooth.disconnect, payload.get("id"))
+            bt_status = actions.bluetooth_action(play_cue, bluetooth.disconnect, payload.get("id"))
         except bluetooth.BluetoothError as error:
             abort(409, str(error))
-        return jsonify(bluetooth_payload())
+        return jsonify(bluetooth_payload(shared_status(), bt_status))
 
     @app.post("/bluetooth/forget")
     def bluetooth_forget():
         payload = object_payload()
         try:
-            actions.bluetooth_action(play_cue, bluetooth.forget, payload.get("id"))
+            bt_status = actions.bluetooth_action(play_cue, bluetooth.forget, payload.get("id"))
         except bluetooth.BluetoothError as error:
             abort(409, str(error))
-        return jsonify(bluetooth_payload())
+        return jsonify(bluetooth_payload(shared_status(), bt_status))
 
     @app.route("/velocity", methods=("GET", "POST"))
     def velocity():
@@ -1025,7 +1032,8 @@ def create_app():
                 if moved:
                     os.rename(retired, target)
                 raise
-        shutil.rmtree(retired, ignore_errors=True)
+        threading.Thread(target=shutil.rmtree, args=(retired,),
+                         kwargs={"ignore_errors": True}, daemon=True).start()
         return jsonify(ok=True)
 
     @app.post("/instruments")
@@ -1035,11 +1043,9 @@ def create_app():
         path = text_field(payload, "path", strip=False)
         created = False
         with database(write=True) as db:
-            row = db.execute("SELECT * FROM libraries WHERE id=?", (library,)).fetchone()
-            if not row:
+            if not db.execute("SELECT id FROM libraries WHERE id=?", (library,)).fetchone():
                 abort(404, ERROR_MESSAGES["unknown-library"])
-            if not any(entry["path"] == path and not entry["error"]
-                       for entry in json.loads(row["entries"])):
+            if not library_entry_is_playable(db, library, path):
                 abort(400, ERROR_MESSAGES["invalid-sfz"])
             if db.execute("SELECT id FROM instruments WHERE library=? AND path=?",
                           (library, path)).fetchone():
@@ -1096,11 +1102,9 @@ def create_app():
         library = text_field(payload, "library")
         path = text_field(payload, "path", strip=False)
         with database(write=True) as db:
-            row = db.execute("SELECT * FROM libraries WHERE id=?", (library,)).fetchone()
-            if not row:
+            if not db.execute("SELECT id FROM libraries WHERE id=?", (library,)).fetchone():
                 abort(404, ERROR_MESSAGES["unknown-library"])
-            if not any(entry["path"] == path and not entry["error"]
-                       for entry in json.loads(row["entries"])):
+            if not library_entry_is_playable(db, library, path):
                 abort(400, ERROR_MESSAGES["invalid-sfz"])
             active = db.execute(
                 "SELECT * FROM jobs WHERE kind='suggest_gain' AND library=? AND path=? "
@@ -1119,8 +1123,7 @@ def create_app():
     def instrument_action(instrument):
         force_reload = False
         with database(write=True) as db:
-            rows = instruments(db)
-            row = next((row for row in rows if row["id"] == instrument), None)
+            row = db.execute("SELECT * FROM instruments WHERE id=?", (instrument,)).fetchone()
             if row is None:
                 abort(404, "This instrument no longer exists.")
             values = settings(db)
@@ -1134,11 +1137,9 @@ def create_app():
                 library = text_field(payload, "library") if "library" in payload else row["library"]
                 path = text_field(payload, "path", strip=False) if "path" in payload else row["path"]
                 if library != row["library"] or path != row["path"]:
-                    archive = db.execute("SELECT * FROM libraries WHERE id=?", (library,)).fetchone()
-                    if not archive:
+                    if not db.execute("SELECT id FROM libraries WHERE id=?", (library,)).fetchone():
                         abort(404, ERROR_MESSAGES["unknown-library"])
-                    if not any(entry["path"] == path and not entry["error"]
-                               for entry in json.loads(archive["entries"])):
+                    if not library_entry_is_playable(db, library, path):
                         abort(400, ERROR_MESSAGES["invalid-sfz"])
                     if db.execute("SELECT id FROM instruments WHERE library=? AND path=? AND id<>?",
                                   (library, path, instrument)).fetchone():
@@ -1239,7 +1240,7 @@ def create_app():
 
     @app.get("/settings")
     def settings_state():
-        playback = engine_status()
+        playback = shared_status()
         values = settings_with_defaults(playback)
         return jsonify(settings={key: values[key] for key in
                                  ("output", "midi_input", "performance", "controls", "velocity",
@@ -1262,7 +1263,7 @@ def create_app():
 
     @app.route("/settings/devices", methods=("GET", "PATCH"))
     def settings_devices():
-        playback = engine_status()
+        playback = shared_status()
         if request.method == "PATCH":
             payload = object_payload()
             with database(write=True) as db:
@@ -1295,7 +1296,7 @@ def create_app():
 
     @app.route("/settings/performance", methods=("GET", "PATCH"))
     def settings_performance():
-        playback = engine_status()
+        playback = shared_status()
         if request.method == "PATCH":
             payload = object_payload()
             try:
@@ -1335,7 +1336,7 @@ def create_app():
                 values = settings(db)
                 save_settings(db, values | {"controls": controls})
         with database() as db:
-            return jsonify(controls=settings(db)["controls"], presets=preset_rows(db)[:8],
+            return jsonify(controls=settings(db)["controls"], presets=preset_rows(db, limit=8),
                            actions=ACTIONS, pedals=PEDALS, functions=PEDAL_FUNCTIONS)
 
     @app.route("/settings/general", methods=("GET", "PATCH"))
@@ -1390,7 +1391,7 @@ def create_app():
 
 
 def status_snapshot(db, read_engine):
-    values = settings(db)
+    values = settings_subset(db, ("volumes", "pitch", "general", "setup"))
     snapshot = read_engine() | {"volumes": values["volumes"], "pitch": values["pitch"],
                                 "general": values["general"], "setup": values["setup"]}
     sampled_at = snapshot.pop("sampled_at", None)
@@ -1432,14 +1433,28 @@ def recording_command(command, **arguments):
 def recording_items():
     with database() as db:
         rows = recording_rows(db)
-        sounds = {row["id"]: actions.recording_sound(db, row) for row in rows}
+        instrument_names = {row["id"]: row["name"] for row in db.execute(
+            "SELECT id,name FROM instruments WHERE id IN "
+            "(SELECT selection_id FROM recordings WHERE selection_kind='instrument')")}
+        preset_names = {row["id"]: row["name"] for row in db.execute(
+            "SELECT id,name FROM presets WHERE id IN "
+            "(SELECT selection_id FROM recordings WHERE selection_kind='preset')")}
     items = []
     for row in rows:
         item = dict(row)
         item["date"] = recording_library.date_label(row["created"])
-        sound = sounds[row["id"]]
-        item["sound"] = sound["name"]
-        item["selection_available"] = sound["available"]
+        kind = row["selection_kind"] or ""
+        identifier = row["selection_id"] or 0
+        if not identifier:
+            name = None
+        elif kind == "instrument":
+            name = instrument_names.get(identifier)
+        elif kind == "preset":
+            name = preset_names.get(identifier)
+        else:
+            name = None
+        item["sound"] = name or row["selection_name"] or ""
+        item["selection_available"] = name is not None
         items.append(item)
     return items
 
@@ -1478,9 +1493,11 @@ def upload_kind(payload):
     return kind
 
 
-def bluetooth_payload():
-    playback = engine_status()
-    result = bluetooth.status() | {"pairing_seconds": bluetooth.PAIRING_SECONDS}
+def bluetooth_payload(playback=None, bt_status=None):
+    if playback is None:
+        playback = engine_status()
+    result = (bt_status if bt_status is not None else bluetooth.status()) \
+        | {"pairing_seconds": bluetooth.PAIRING_SECONDS}
     result["engine"] = {"available": bool(playback.get("available")),
                         "message": playback.get("message", "")}
     stream = playback.get("bluetooth")
@@ -1515,6 +1532,13 @@ def read_upload(db, job, *, required=True):
     return row
 
 
+def library_entry_is_playable(db, library, path):
+    return db.execute(
+        "SELECT 1 FROM libraries, json_each(entries) WHERE libraries.id=? "
+        "AND json_extract(value,'$.path')=? "
+        "AND coalesce(json_extract(value,'$.error'),'')=''", (library, path)).fetchone() is not None
+
+
 def library_rows(db, *, include_entries=True):
     if not include_entries:
         return [dict(row) for row in db.execute(
@@ -1523,9 +1547,13 @@ def library_rows(db, *, include_entries=True):
     libraries = []
     for row in rows:
         entries = json.loads(row["entries"])
-        playable = sum(1 for entry in entries if not entry["error"])
+        playable = row["playable"]
+        invalid = row["invalid"]
+        if playable is None or invalid is None:
+            playable = sum(1 for entry in entries if not entry["error"])
+            invalid = len(entries) - playable
         libraries.append(dict(row) | {"entries": entries, "playable": playable,
-                                      "invalid": len(entries) - playable})
+                                      "invalid": invalid})
     return libraries
 
 

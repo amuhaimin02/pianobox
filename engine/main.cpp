@@ -707,8 +707,12 @@ private:
         read_snapshot();
         auto meta = recording_meta(config_.get(), engine_.rate);
         meta.auto_record = true;
-        if (!write_recording(recording_path(id), events.data(), events.size(), 0, meta, failure))
-            return false;
+        const auto path = recording_path(id);
+        recording_save_ = std::async(std::launch::async, [path, events = std::move(events), meta] {
+            std::string failure;
+            write_recording(path, events.data(), events.size(), 0, meta, failure);
+            return failure;
+        });
         return true;
     }
 
@@ -747,8 +751,12 @@ private:
                 failure = error.what();
             }
             recording_save_ = std::future<std::string>();
-            engine_.recorder.release_take();
-            record_active_ = false;
+            // An Auto-record save owns a copy of its events and has no take
+            // to release; a real take stays held until its save finishes.
+            if (record_active_) {
+                engine_.recorder.release_take();
+                record_active_ = false;
+            }
             if (!failure.empty()) {
                 record_error_ = failure;
                 cue_error();
@@ -864,6 +872,7 @@ private:
     void update_ports() {
         if (engine_.jack_down.load())
             return;
+        engine_.refresh_port_connections();
         auto physical = jack_get_ports(client_, nullptr, JACK_DEFAULT_AUDIO_TYPE,
                                               JackPortIsInput | JackPortIsPhysical);
         if (physical) {
@@ -1057,7 +1066,7 @@ private:
                 json_object_new_int64(static_cast<std::int64_t>(engine_.pedal_count())));
             json_object_object_add(
                 result.get(), "held",
-                json_object_new_int(static_cast<int>(engine_.active_notes().size())));
+                json_object_new_int(static_cast<int>(engine_.held_count())));
             add_bool("bluetooth_input", engine_.bluetooth_connected());
             add_bool("busy", busy);
             add_bool("waiting", engine_.ready.load() != nullptr);

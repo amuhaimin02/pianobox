@@ -138,32 +138,71 @@ def cleanup_stale_uploads():
                         part.unlink(missing_ok=True)
 
 
+SUGGEST_GAIN_BEFORE_SECONDS = 7 * 24 * 60 * 60
+
+
+def _suggest_gain_expiry(db, before):
+    # A row is expired only when a newer row exists for the same instrument,
+    # so the latest row per instrument is always kept; sample-level rows
+    # (instrument NULL) expire on age alone.
+    return db.execute(
+        "DELETE FROM jobs WHERE kind='suggest_gain' AND status IN ('done','failed','canceled') "
+        "AND created < ? AND (instrument IS NULL OR EXISTS ("
+        "SELECT 1 FROM jobs newer WHERE newer.kind='suggest_gain' "
+        "AND newer.instrument = jobs.instrument "
+        "AND (newer.created > jobs.created "
+        "OR (newer.created = jobs.created AND newer.rowid > jobs.rowid))))",
+        (before,)).rowcount
+
+
 def cleanup_finished_jobs():
     """Remove expired jobs and their files."""
-    canceled_before = int(time.time()) - 10 * 60
-    failed_before = int(time.time()) - 7 * 24 * 60 * 60
-    with database(write=True) as db:
-        rows = db.execute(
+    now = int(time.time())
+    canceled_before = now - 10 * 60
+    failed_before = now - 7 * 24 * 60 * 60
+    suggest_before = now - SUGGEST_GAIN_BEFORE_SECONDS
+    # Probe read-only so an idle cleanup never takes the write lock. The
+    # EXISTS-newer guard deletes only non-latest suggest_gain rows per
+    # instrument; sample-level rows (instrument NULL) expire after 7 days.
+    with database() as db:
+        probe = db.execute(
+            "SELECT 1 FROM jobs WHERE "
+            "(kind IN ('library','track') AND ((status IN ('done','canceled') AND created < ?) "
+            "OR (status='failed' AND created < ?))) "
+            "OR (kind='render' AND ((status IN ('done','canceled') AND coalesce(finished, created) < ?) "
+            "OR (status='failed' AND coalesce(finished, created) < ?))) "
+            "OR (kind='suggest_gain' AND status IN ('done','failed','canceled') AND created < ? "
+            "AND (instrument IS NULL OR EXISTS (SELECT 1 FROM jobs newer "
+            "WHERE newer.kind='suggest_gain' AND newer.instrument = jobs.instrument "
+            "AND (newer.created > jobs.created "
+            "OR (newer.created = jobs.created AND newer.rowid > jobs.rowid))))) LIMIT 1",
+            (canceled_before, failed_before, canceled_before, failed_before,
+             suggest_before)).fetchone()
+        if probe is None:
+            return
+        import_ids = [row["id"] for row in db.execute(
             "SELECT id FROM jobs WHERE kind IN ('library','track') AND "
             "((status IN ('done','canceled') AND created < ?) "
-            "OR (status='failed' AND created < ?))", (canceled_before, failed_before)).fetchall()
-        for row in rows:
-            (state.WORK / f'{row["id"]}.part').unlink(missing_ok=True)
-        db.execute(
-            "DELETE FROM jobs WHERE kind IN ('library','track') AND "
-            "((status IN ('done','canceled') AND created < ?) "
-            "OR (status='failed' AND created < ?))", (canceled_before, failed_before))
-        renders = db.execute(
+            "OR (status='failed' AND created < ?))", (canceled_before, failed_before))]
+        renders = [dict(row) for row in db.execute(
             "SELECT id,format FROM jobs WHERE kind='render' AND "
             "((status IN ('done','canceled') AND coalesce(finished, created) < ?) "
-            "OR (status='failed' AND coalesce(finished, created) < ?))", (canceled_before, failed_before)).fetchall()
-        for row in renders:
-            for path in render_paths(row):
-                path.unlink(missing_ok=True)
-        db.execute(
-            "DELETE FROM jobs WHERE kind='render' AND "
-            "((status IN ('done','canceled') AND coalesce(finished, created) < ?) "
-            "OR (status='failed' AND coalesce(finished, created) < ?))", (canceled_before, failed_before))
+            "OR (status='failed' AND coalesce(finished, created) < ?))",
+            (canceled_before, failed_before))]
+    for job_id in import_ids:
+        (state.WORK / f"{job_id}.part").unlink(missing_ok=True)
+    for row in renders:
+        for path in render_paths(row):
+            path.unlink(missing_ok=True)
+    with database(write=True) as db:
+        if import_ids:
+            db.execute(
+                f"DELETE FROM jobs WHERE id IN ({','.join('?' * len(import_ids))})", import_ids)
+        if renders:
+            render_ids = [row["id"] for row in renders]
+            db.execute(
+                f"DELETE FROM jobs WHERE id IN ({','.join('?' * len(render_ids))})", render_ids)
+        _suggest_gain_expiry(db, suggest_before)
 
 
 def cleanup_startup():
@@ -174,36 +213,45 @@ def cleanup_startup():
         db.execute("UPDATE jobs SET status='canceled', message=? "
                    "WHERE kind IN ('library','track') AND status='uploading' AND url IS NULL",
                    ("The box restarted before the upload finished. Upload it again.",))
-        finished = db.execute("SELECT id FROM jobs WHERE kind IN ('library','track') AND "
-                              "status IN ('done','failed','canceled')").fetchall()
+    # Collect the recovery state read-only, do the filesystem work outside
+    # any transaction, then delete the finished import rows in a short
+    # write transaction. Every step is idempotent if startup is interrupted.
+    with database() as db:
+        finished = [row["id"] for row in db.execute(
+            "SELECT id FROM jobs WHERE kind IN ('library','track') AND "
+            "status IN ('done','failed','canceled')")]
         active = {row["id"] for row in db.execute(
             "SELECT id FROM jobs WHERE kind IN ('library','track') AND "
             "status IN ('queued','running','downloading')")}
-        for job in finished:
-            (state.WORK / f'{job["id"]}.part').unlink(missing_ok=True)
+        library_ids = {row["id"] for row in db.execute("SELECT id FROM libraries")}
+        track_files = {row["id"]: row["file"] for row in db.execute("SELECT id,file FROM tracks")}
+        renders = [dict(row) for row in db.execute("SELECT id,format,status FROM jobs WHERE kind='render'")]
+    for job_id in finished:
+        (state.WORK / f"{job_id}.part").unlink(missing_ok=True)
+    for staged in state.WORK.glob("*.deleted"):
+        retained = staged.stem in library_ids
+        if retained and not (state.LIBRARIES / staged.stem).exists():
+            staged.rename(state.LIBRARIES / staged.stem)
+        elif not retained:
+            shutil.rmtree(staged)
+    for staged in state.WORK.glob("*.track-deleted"):
+        token = staged.name.removesuffix(".track-deleted")
+        filename = track_files.get(token)
+        if filename is not None and not (state.TRACKS / filename).exists():
+            staged.rename(state.TRACKS / filename)
+        else:
+            staged.unlink(missing_ok=True)
+    for row in renders:
+        output, temporary = render_paths(row)
+        temporary.unlink(missing_ok=True)
+        if row["status"] != "done":
+            output.unlink(missing_ok=True)
+    for path in state.WORK.glob("*.render.wav"):
+        path.unlink(missing_ok=True)
+    for path in state.WORK.glob("*.transcode.flac"):
+        path.unlink(missing_ok=True)
+    with database(write=True) as db:
         db.execute("DELETE FROM jobs WHERE kind IN ('library','track') AND status IN ('done','canceled')")
-        for staged in state.WORK.glob("*.deleted"):
-            retained = db.execute("SELECT 1 FROM libraries WHERE id=?", (staged.stem,)).fetchone()
-            if retained and not (state.LIBRARIES / staged.stem).exists():
-                staged.rename(state.LIBRARIES / staged.stem)
-            elif not retained:
-                shutil.rmtree(staged)
-        for staged in state.WORK.glob("*.track-deleted"):
-            token = staged.name.removesuffix(".track-deleted")
-            retained = db.execute("SELECT file FROM tracks WHERE id=?", (token,)).fetchone()
-            if retained and not (state.TRACKS / retained["file"]).exists():
-                staged.rename(state.TRACKS / retained["file"])
-            else:
-                staged.unlink(missing_ok=True)
-        for row in db.execute("SELECT id,format,status FROM jobs WHERE kind='render'"):
-            output, temporary = render_paths(row)
-            temporary.unlink(missing_ok=True)
-            if row["status"] != "done":
-                output.unlink(missing_ok=True)
-        for path in state.WORK.glob("*.render.wav"):
-            path.unlink(missing_ok=True)
-        for path in state.WORK.glob("*.transcode.flac"):
-            path.unlink(missing_ok=True)
     for part in state.WORK.glob("*.part"):
         if part.stem not in active:
             part.unlink(missing_ok=True)

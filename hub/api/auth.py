@@ -23,15 +23,36 @@ _attempts = []
 _attempt_lock = Lock()
 
 
+_pin_identity = None
+_pin_value = ""
+
+
 def read_pin():
     """Return the configured PIN, "" when disabled, or UNREADABLE."""
+    global _pin_identity, _pin_value
     try:
-        value = PIN_FILE.read_text(encoding="utf-8").strip()
+        info = PIN_FILE.stat()
+        identity = (str(PIN_FILE), info.st_ino, info.st_mtime_ns, info.st_size)
     except FileNotFoundError:
+        identity = (str(PIN_FILE), None)
+        if _pin_identity == identity:
+            return _pin_value
+        _pin_identity, _pin_value = identity, ""
         return ""
     except OSError:
         # Fail closed: a configured but unreadable PIN must not open the Hub.
         return UNREADABLE
+    if _pin_identity == identity:
+        return _pin_value
+    try:
+        value = PIN_FILE.read_text(encoding="utf-8").strip()
+    except FileNotFoundError:
+        _pin_identity, _pin_value = (str(PIN_FILE), None), ""
+        return ""
+    except OSError:
+        # Fail closed: a configured but unreadable PIN must not open the Hub.
+        return UNREADABLE
+    _pin_identity, _pin_value = identity, value
     return value
 
 

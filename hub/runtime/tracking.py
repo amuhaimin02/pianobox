@@ -15,7 +15,7 @@ IDLE_GAP_SECONDS = 5 * 60
 MAX_SESSION_SECONDS = 4 * 60 * 60
 MAX_HELD_SECONDS = 5 * 60
 MIN_ACTIVITY_CHANGES = 3
-POLL_SECONDS = 0.2
+POLL_SECONDS = 0.5
 WRITE_SECONDS = 30
 MONTHS = ("January", "February", "March", "April", "May", "June", "July",
           "August", "September", "October", "November", "December")

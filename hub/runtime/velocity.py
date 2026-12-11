@@ -135,6 +135,9 @@ def median(values):
     return (ordered[middle - 1] + ordered[middle] + 1) // 2
 
 
+_curve_cache = {}
+
+
 def curve_table(points):
     """Return the 128-entry lookup table used by the engine.
 
@@ -144,7 +147,14 @@ def curve_table(points):
     crosses between the calibrated soft, medium, and firm regions without
     overshooting or introducing new dynamic bumps.
     """
-    return curve_values(_full_points(points))
+    key = tuple(tuple(point) for point in points)
+    table = _curve_cache.get(key)
+    if table is None:
+        table = curve_values(_full_points(points))
+        if len(_curve_cache) > 64:
+            _curve_cache.clear()
+        _curve_cache[key] = table
+    return list(table)
 
 
 def _full_points(points):

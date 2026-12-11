@@ -295,7 +295,7 @@ public:
         }
         metronome_load(&metronome_, assets.c_str(), rate);
         for (unsigned key = 0; key < 128; ++key)
-            current_settings_.velocity.white[key] = current_settings_.velocity.black[key] = key;
+            settings_->velocity.white[key] = settings_->velocity.black[key] = key;
         for (auto& channel : recorded_pitch_)
             channel.fill(-1);
         jack_set_process_callback(client, [](jack_nframes_t frames, void* engine) {
@@ -333,11 +333,13 @@ public:
     Engine(const Engine&) = delete;
     Engine& operator=(const Engine&) = delete;
 
+    // Control thread only: write the inactive slot, then publish it.
     bool set_settings(const AudioSettings& settings) {
         if (settings_pending_.load(std::memory_order_acquire))
             return false;
-        next_settings_ = settings;
+        settings_slots_[settings_next_index_] = settings;
         settings_pending_.store(true, std::memory_order_release);
+        settings_next_index_ ^= 1;
         return true;
     }
 
@@ -375,6 +377,14 @@ public:
                 notes.push_back({key, velocity});
         }
         return notes;
+    }
+
+    unsigned held_count() const {
+        unsigned count = 0;
+        for (const auto& velocity : key_velocity_)
+            if (velocity.load(std::memory_order_acquire))
+                ++count;
+        return count;
     }
 
     // Pedal CCs are kept so the Hub can learn a pedal shortcut by pressing it.
@@ -436,6 +446,13 @@ public:
     const char* output_port(unsigned channel) const { return jack_port_name(outputs_[channel]); }
     const char* aux_port(unsigned channel) const { return jack_port_name(aux_[channel]); }
     bool bluetooth_connected() const { return aux_[0] && jack_port_connected(aux_[0]); }
+    // Control thread only; the audio callback reads the cached results.
+    void refresh_port_connections() {
+        cached_sending_.store(midi_out_ && jack_port_connected(midi_out_) != 0,
+                              std::memory_order_relaxed);
+        cached_receiving_.store(app_midi_ && jack_port_connected(app_midi_) != 0,
+                                std::memory_order_relaxed);
+    }
     std::uint64_t frames_processed() const {
         return published_frames_.load(std::memory_order_acquire);
     }
@@ -516,7 +533,7 @@ private:
     void play_cue(enum cue_kind kind, enum cue_sound sound, size_t delay = 0) {
         if (metronome_.running)
             return;
-        if (current_settings_.cues_enabled && current_settings_.master_gain > 0)
+        if (settings_->cues_enabled && settings_->master_gain > 0)
             cue_play(&cues_, kind, sound, delay);
     }
 
@@ -581,8 +598,8 @@ private:
     }
 
     bool hotkey_held() const {
-        for (unsigned index = 0; index < current_settings_.hotkey_count; ++index) {
-            if (input_down(current_settings_.hotkeys[index]))
+        for (unsigned index = 0; index < settings_->hotkey_count; ++index) {
+            if (input_down(settings_->hotkeys[index]))
                 return true;
         }
         return false;
@@ -592,8 +609,8 @@ private:
         if (!hotkey_held())
             return false;
         const auto note = static_cast<int>(key);
-        for (unsigned index = 0; index < current_settings_.action_count; ++index) {
-            const auto& action = current_settings_.actions[index];
+        for (unsigned index = 0; index < settings_->action_count; ++index) {
+            const auto& action = settings_->actions[index];
             for (unsigned input = 0; input < action.input_count; ++input) {
                 if (action.inputs[input].kind == ControlInputKind::Key &&
                     action.inputs[input].value == note)
@@ -606,7 +623,7 @@ private:
     unsigned live_pedal_function_value(PedalFunction function) const {
         unsigned value = 0;
         for (int input = 0; input < 3; ++input) {
-            if (current_settings_.pedal_functions[input] == function) {
+            if (settings_->pedal_functions[input] == function) {
                 if (!keyboard_muted_)
                     for (unsigned channel = 0; channel < 16; ++channel)
                         value = std::max<unsigned>(value, pedal_values_[channel][input]);
@@ -622,7 +639,7 @@ private:
     unsigned playback_pedal_function_value(PedalFunction function) const {
         unsigned value = 0;
         for (int input = 0; input < 3; ++input) {
-            if (current_settings_.pedal_functions[input] != function)
+            if (settings_->pedal_functions[input] != function)
                 continue;
             for (unsigned channel = 0; channel < 16; ++channel)
                 value = std::max<unsigned>(value, playback_pedals_[channel][input]);
@@ -664,8 +681,8 @@ private:
         if (!hotkey_held())
             return;
         const auto note = static_cast<int>(key);
-        for (unsigned index = 0; index < current_settings_.action_count; ++index) {
-            const auto& action = current_settings_.actions[index];
+        for (unsigned index = 0; index < settings_->action_count; ++index) {
+            const auto& action = settings_->actions[index];
             for (unsigned input = 0; input < action.input_count; ++input) {
                 const auto& item = action.inputs[input];
                 if (item.kind == ControlInputKind::Key && item.value == note) {
@@ -678,8 +695,8 @@ private:
 
     void trigger_pedal_actions(unsigned cc, unsigned time) {
         const auto pedal = static_cast<int>(cc);
-        for (unsigned index = 0; index < current_settings_.action_count; ++index) {
-            const auto& action = current_settings_.actions[index];
+        for (unsigned index = 0; index < settings_->action_count; ++index) {
+            const auto& action = settings_->actions[index];
             for (unsigned input = 0; input < action.input_count; ++input) {
                 const auto& item = action.inputs[input];
                 if (item.kind == ControlInputKind::Pedal && item.value == pedal) {
@@ -791,7 +808,7 @@ private:
                                            std::memory_order_release);
                 trigger_key_actions(first, static_cast<unsigned>(time));
                 const int played = suppressed ? -1 :
-                    transposed_key(first, current_settings_.transpose + 12 * current_settings_.octave_shift);
+                    transposed_key(first, settings_->transpose + 12 * settings_->octave_shift);
                 auto& recorded = recorded_pitch_[channel][first];
                 if (recorded >= 0 && recorded != played)
                     recorder.note_off(channel, recorded, 0, frame, first);
@@ -800,7 +817,7 @@ private:
                     recorder.note_on(channel, played, second, frame, first);
                     if (!keyboard_muted_) {
                         sounding_.note_on(performance, channel, first, played,
-                                          current_settings_.velocity.note_on(first, second),
+                                          settings_->velocity.note_on(first, second),
                                           time, &app_sounding_);
                     }
                 } else if (!keyboard_muted_) {
@@ -893,7 +910,7 @@ private:
         case 0x90:
             if (type == 0x90 && second) {
                 notes.note_on(performance, channel, key, first,
-                              from_app ? second : current_settings_.velocity.note_on(key, second),
+                              from_app ? second : settings_->velocity.note_on(key, second),
                               time, other);
             } else {
                 notes.note_off(performance, channel, key, second, time, other);
@@ -944,7 +961,9 @@ private:
         if (!performance)
             return;
         for (auto& slot : performance->slots) {
-            if (!slot.patch)
+            // A zero-gain slot contributes only silence (gain is fixed at
+            // load), and the buffers above are already cleared.
+            if (!slot.patch || slot.gain == 0)
                 continue;
             float* channels[]{scratch_left_.data(), scratch_right_.data()};
             sfizz_render_block(slot.patch->sampler(), channels, 2, frames);
@@ -1024,7 +1043,9 @@ private:
     }
 
     void switch_if_ready() {
-        if (fading_ || held())
+        if (fading_ || !ready.load(std::memory_order_relaxed))
+            return;
+        if (held())
             return;
         if (auto* next = ready.exchange(nullptr, std::memory_order_acq_rel)) {
             fading_ = performance_;
@@ -1052,24 +1073,32 @@ private:
             return 0;
         }
         if (settings_pending_.load(std::memory_order_acquire)) {
-            const AudioSettings previous = current_settings_;
-            current_settings_ = next_settings_;
+            // The pending slot is the one settings_ does not point at: the
+            // control thread only writes the inactive slot, and only after
+            // settings_pending_ was cleared below, which is after settings_
+            // has been swapped away from that slot.
+            const unsigned next_index = settings_ == &settings_slots_[0] ? 1 : 0;
+            const AudioSettings& previous = *settings_;
+            const AudioSettings& next = settings_slots_[next_index];
+            const bool velocity_changed = velocity_settings_changed(previous, next);
+            const bool performance_changed = performance_settings_changed(previous, next);
+            settings_ = &next;
             settings_pending_.store(false, std::memory_order_release);
             resend_pedals_ = true;
             if (settings_initialized_) {
-                if (velocity_settings_changed(previous, current_settings_))
+                if (velocity_changed)
                     schedule_settings_cue(CUE_SUCCESS);
-                else if (performance_settings_changed(previous, current_settings_))
+                else if (performance_changed)
                     schedule_settings_cue(CUE_INFO);
             }
             settings_initialized_ = true;
         }
-        metronome_configure(&metronome_, current_settings_.metronome_bpm,
-                            current_settings_.metronome_beats, current_settings_.metronome_sound,
-                            current_settings_.metronome_gain);
+        metronome_configure(&metronome_, settings_->metronome_bpm,
+                            settings_->metronome_beats, settings_->metronome_sound,
+                            settings_->metronome_gain);
         metronome_set_running(&metronome_, metronome_enabled.load(std::memory_order_relaxed));
-        const bool sending = jack_port_connected(midi_out_) != 0;
-        const bool receiving = jack_port_connected(app_midi_) != 0;
+        const bool sending = cached_sending_.load(std::memory_order_relaxed);
+        const bool receiving = cached_receiving_.load(std::memory_order_relaxed);
         if (!sending)
             outgoing_channels_.reset();
         if (app_connected_ && !receiving)
@@ -1136,7 +1165,7 @@ private:
         }
         // The metronome click must not be interrupted, so keep cues silent and
         // stop any cue already sounding while it runs.
-        if (!current_settings_.cues_enabled || current_settings_.master_gain == 0 ||
+        if (!settings_->cues_enabled || settings_->master_gain == 0 ||
             metronome_.running)
             cue_stop(&cues_);
         if (metronome_.running)
@@ -1221,8 +1250,17 @@ private:
         render_performance(performance_, left_.data(), right_.data(), frames);
         if (fading_)
             render_performance(fading_, tail_left_.data(), tail_right_.data(), frames);
-        if (playback_)
+        // A paused recording was sound-off'd by silence_recording(), so
+        // rendering it would only produce silence; keep its buffers cleared
+        // for the mix below instead.
+        const bool playback_silent = playback_ && recording_player.paused() &&
+            recording_fade_remaining_ == 0;
+        if (playback_ && !playback_silent)
             render_performance(playback_, record_left_.data(), record_right_.data(), frames);
+        else if (playback_silent) {
+            std::fill_n(record_left_.data(), frames, 0);
+            std::fill_n(record_right_.data(), frames, 0);
+        }
         if (playback_fading_)
             render_performance(playback_fading_, record_tail_left_.data(),
                                record_tail_right_.data(), frames);
@@ -1238,14 +1276,14 @@ private:
             if (fade_remaining_)
                 --fade_remaining_;
             instrument_gain_ = step_toward(instrument_gain_,
-                                           current_settings_.live_instrument_gain,
+                                           settings_->live_instrument_gain,
                                            1.0f / FadeFrames);
             left_[frame] *= instrument_gain_;
             right_[frame] *= instrument_gain_;
             const float recording_old = static_cast<float>(recording_fade_remaining_) / FadeFrames;
             const float recording_incoming = 1 - recording_old;
             recording_gain_ = step_toward(recording_gain_,
-                                          current_settings_.recording_playback_gain,
+                                          settings_->recording_playback_gain,
                                           1.0f / FadeFrames);
             if (playback_) {
                 left_[frame] += record_left_[frame] * recording_incoming * recording_gain_;
@@ -1267,7 +1305,7 @@ private:
         if (!recording_fade_remaining_ && playback_fading_)
             retire_recording(std::exchange(playback_fading_, nullptr));
         tracks.mix(left_.data(), right_.data(), frames, track_gain_,
-                   current_settings_.track_gain);
+                   settings_->track_gain);
         cue_mix(&cues_, left_.data(), right_.data(), frames);
         metronome_process(&metronome_, left_.data(), right_.data(), frames);
         published_metronome_beat_.store(metronome_.beat, std::memory_order_release);
@@ -1278,15 +1316,15 @@ private:
         auto* aux_right = static_cast<float*>(jack_port_get_buffer(aux_[1], frames));
         for (unsigned frame = 0; frame < frames; ++frame) {
             bluetooth_gain_ = step_toward(bluetooth_gain_,
-                                          current_settings_.bluetooth_audio_gain,
+                                          settings_->bluetooth_audio_gain,
                                           1.0f / FadeFrames);
             left_[frame] += aux_left[frame] * bluetooth_gain_;
             right_[frame] += aux_right[frame] * bluetooth_gain_;
         }
         limiter_.process(left_.data(), right_.data(), out_left, out_right, frames,
-                         current_settings_.ceiling, current_settings_.release, current_settings_.truepeak);
+                         settings_->ceiling, settings_->release, settings_->truepeak);
         for (unsigned frame = 0; frame < frames; ++frame) {
-            master_gain_ = step_toward(master_gain_, current_settings_.master_gain,
+            master_gain_ = step_toward(master_gain_, settings_->master_gain,
                                        1.0f / FadeFrames);
             out_left[frame] *= master_gain_;
             out_right[frame] *= master_gain_;
@@ -1352,6 +1390,13 @@ private:
     bool switch_committed_{};
     bool resend_pedals_{};
     bool playback_controls_changed_{};
-    AudioSettings current_settings_{}, next_settings_{};
+    // Double-buffered settings. settings_ is audio-thread owned and only
+    // changes when a pending slot is adopted, so the audio thread never
+    // reads the slot the control thread is writing.
+    // settings_next_index_ is touched by the control thread only.
+    std::array<AudioSettings, 2> settings_slots_{};
+    AudioSettings* settings_ = &settings_slots_[0];
+    unsigned settings_next_index_{1};
     std::atomic<bool> settings_pending_{false};
+    std::atomic<bool> cached_sending_{false}, cached_receiving_{false};
 };

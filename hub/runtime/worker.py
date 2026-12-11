@@ -195,10 +195,16 @@ def download(job):
                 check_space(WORK, size)
             jobs.update(token, f"Downloading {name}…", size=size)
             received = 0
+            progress_received = 0
+            progress_at = time.monotonic()
             last_update = 0.0
+            # read1 returns after a single recv, so a trickle server cannot
+            # hide inside one long blocking read; progress is a MiB of
+            # growth within 120 seconds, not merely any byte.
+            read_block = getattr(response, "read1", response.read)
             with source.open("xb") as stream:
                 while True:
-                    block = response.read(DOWNLOAD_CHUNK)
+                    block = read_block(DOWNLOAD_CHUNK)
                     if not block:
                         break
                     received += len(block)
@@ -207,7 +213,11 @@ def download(job):
                     check_space(WORK, len(block))
                     stream.write(block)
                     now = time.monotonic()
-                    if now - last_update >= 0.5:
+                    if received - progress_received >= DOWNLOAD_CHUNK:
+                        progress_received, progress_at = received, now
+                    elif now - progress_at > 120:
+                        raise ValueError("The download stalled. Check the link and try again.")
+                    if now - last_update >= 1.0:
                         jobs.update(token, received=received, size=size or None)
                         last_update = now
                 stream.flush()
@@ -234,7 +244,7 @@ def import_library(job):
     def progress(count=0, length=0):
         nonlocal last_update
         now = time.monotonic()
-        if now - last_update > 0.25:
+        if now - last_update > 1.0:
             jobs.update(token, f"Extracted {count} files · {length // (1000 * 1000)} MB" if count else None)
             last_update = now
 
@@ -343,10 +353,10 @@ def backfill_peaks(limit=None):
         with database(write=True) as db:
             retained = db.execute("SELECT 1 FROM tracks WHERE id=?",
                                   (row["id"],)).fetchone()
-            if retained is None:
-                continue
-            db.execute("INSERT OR REPLACE INTO track_peaks (track,peaks,per_second) "
-                       "VALUES (?,?,?)", (row["id"], peaks, per_second))
+            if retained is not None:
+                db.execute("INSERT OR REPLACE INTO track_peaks (track,peaks,per_second) "
+                           "VALUES (?,?,?)", (row["id"], peaks, per_second))
+        time.sleep(0.2)
 
 
 def start_peaks_backfill():
@@ -387,7 +397,7 @@ def suggest_gain(job):
                         jobs.update(job["id"])
                         if time.monotonic() >= deadline:
                             raise ValueError("The loudness check took too long. Try again.")
-                        time.sleep(0.4)
+                        time.sleep(1.0)
                 finally:
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
@@ -437,10 +447,14 @@ def render_download(job):
             selector.register(process.stdout, selectors.EVENT_READ)
             progress = 0
             deadline = time.monotonic() + 6 * 3600
+            last_heartbeat = 0.0
             try:
                 while process.poll() is None:
-                    jobs.update(token)
-                    if time.monotonic() >= deadline:
+                    now = time.monotonic()
+                    if now - last_heartbeat >= 2.0:
+                        jobs.update(token)
+                        last_heartbeat = now
+                    if now >= deadline:
                         raise ValueError(f"Preparing the {fmt.upper()} took too long. Try again.")
                     for _ in selector.select(0.5):
                         line = process.stdout.readline()
@@ -490,12 +504,22 @@ def render_download(job):
 
 
 def maintain_recordings_and_snapshot():
+    failures = 0
+    next_recordings = 0.0
     while True:
         try:
             state.sync_engine_state()
-            recording_library.sync_recordings()
         except Exception:
-            LOG.exception("Could not reconcile PianoBox state.")
+            LOG.exception("Could not publish the engine snapshot.")
+        if time.monotonic() >= next_recordings:
+            try:
+                recording_library.sync_recordings()
+                failures = 0
+                next_recordings = time.monotonic()
+            except Exception:
+                failures += 1
+                LOG.exception("Could not reconcile PianoBox state.")
+                next_recordings = time.monotonic() + min(30, 2 ** (failures - 1))
         time.sleep(MAINTENANCE_SECONDS)
 
 

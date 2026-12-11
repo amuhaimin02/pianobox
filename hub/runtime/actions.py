@@ -122,9 +122,10 @@ def missing_sound_message(sound):
 
 def bluetooth_action(cue, action, *arguments):
     try:
-        action(*arguments)
+        result = action(*arguments)
     except bluetooth.BluetoothError:
         cue("error")
         raise
     cue("info" if action in (bluetooth.start_pairing, bluetooth.cancel_pairing)
         or (action == bluetooth.set_powered and not arguments[0]) else "success")
+    return result

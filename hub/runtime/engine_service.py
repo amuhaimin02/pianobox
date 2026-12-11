@@ -24,6 +24,8 @@ RUNNING = True
 RECOMMENDATIONS = {}
 OUTPUT_CACHE_SECONDS = 5.0
 OUTPUTS = {"at": 0.0, "value": None}
+SNAPSHOT_CACHE = {"key": None, "value": None}
+BLUETOOTH_MIDI_CACHE = {}
 
 
 def parse_bluealsa_pcms(text):
@@ -279,18 +281,41 @@ def recommendation(device):
     return choice
 
 
+def _stat_key(stat):
+    return (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+
+
 def snapshot_config():
+    # Callers only read the config, so an unchanged stat reuses the dict.
+    try:
+        key = _stat_key(SNAPSHOT.stat())
+    except OSError:
+        SNAPSHOT_CACHE.update(key=None, value=None)
+        return {}
+    if SNAPSHOT_CACHE["key"] == key and SNAPSHOT_CACHE["value"] is not None:
+        return SNAPSHOT_CACHE["value"]
     try:
         value = json.loads(SNAPSHOT.read_text())
-        return value if isinstance(value, dict) else {}
     except (OSError, ValueError):
         return {}
+    value = value if isinstance(value, dict) else {}
+    SNAPSHOT_CACHE.update(key=key, value=value)
+    return value
 
 
 def bluetooth_midi_status(path):
     try:
+        key = _stat_key(path.stat())
+    except OSError:
+        BLUETOOTH_MIDI_CACHE.pop(str(path), None)
+        return {"available": False, "message": "Starting Bluetooth MIDI…"}
+    cached = BLUETOOTH_MIDI_CACHE.get(str(path))
+    if cached is not None and cached[0] == key:
+        return cached[1]
+    try:
         value = json.loads(path.read_text())
         if isinstance(value, dict):
+            BLUETOOTH_MIDI_CACHE[str(path)] = (key, value)
             return value
     except (OSError, ValueError):
         pass
@@ -462,7 +487,9 @@ def main():
             elif now >= bt_next:
                 bt_pcms, bt_probe_error = bluealsa_pcms()
                 bt_available = not bt_probe_error
-                bt_next = now + 1.5
+                has_sink = any(pcm.get("transport", "").lower() == "a2dp-sink"
+                               for pcm in bt_pcms)
+                bt_next = now + (1.5 if has_sink and not bt_probe_error else 5.0)
 
             if bridge is not None and bridge.poll() is not None:
                 stop(bridge)

@@ -2,6 +2,7 @@
 
 import re
 import shutil
+import time
 from pathlib import Path, PurePosixPath
 from urllib.parse import unquote, urlsplit
 
@@ -21,8 +22,20 @@ VALUE_SPACE = " \t"
 TRIM_CHARS = " \r\t\n\f\v"
 
 
+_SPACE_CACHE = {}
+SPACE_CACHE_SECONDS = 1.0
+
+
 def check_space(directory, count):
-    if shutil.disk_usage(directory).free < count + RESERVE:
+    key = str(directory)
+    now = time.monotonic()
+    cached = _SPACE_CACHE.get(key)
+    if cached is None or now - cached[0] >= SPACE_CACHE_SECONDS:
+        free = shutil.disk_usage(directory).free
+        _SPACE_CACHE[key] = (now, free)
+    else:
+        free = cached[1]
+    if free < count + RESERVE:
         raise ValueError("There isn’t enough free space to add this file. Free some space and try again.")
 
 
@@ -83,6 +96,19 @@ def archive_path(name):
 
 def extract(source, destination, progress):
     destination.mkdir(mode=0o750)
+    created_dirs = {destination}
+
+    def make_dir(path):
+        if path in created_dirs:
+            return
+        path.mkdir(mode=0o750, parents=True, exist_ok=True)
+        cursor = path
+        while cursor not in created_dirs:
+            created_dirs.add(cursor)
+            if cursor.parent == cursor:
+                break
+            cursor = cursor.parent
+
     extracted = count = 0
     try:
         with libarchive.file_reader(str(source), format_name="all", filter_name="all") as archive:
@@ -101,9 +127,9 @@ def extract(source, destination, progress):
                     continue
                 target = destination.joinpath(*relative.parts)
                 if item.isdir:
-                    target.mkdir(mode=0o750, parents=True, exist_ok=True)
+                    make_dir(target)
                     continue
-                target.parent.mkdir(mode=0o750, parents=True, exist_ok=True)
+                make_dir(target.parent)
                 check_space(destination, max(0, item.size or 0))
                 with target.open("xb") as stream:
                     for block in item.get_blocks():
@@ -187,11 +213,33 @@ def validate(root, entry):
     default_path = ""
     global_sample = master_sample = group_sample = region_sample = None
     header = None
+    text_cache = {}
+    within_cache = {}
+    seen_samples = set()
+    case_cache = {}
+
+    def resolve_within(base_dir, value):
+        key = (str(base_dir), value)
+        if key in within_cache:
+            result = within_cache[key]
+            if isinstance(result, ValueError):
+                raise result
+            return result
+        try:
+            result = within(root, base_dir, value)
+        except ValueError as error:
+            within_cache[key] = error
+            raise
+        within_cache[key] = result
+        return result
 
     def check_sample(value):
         candidate = default_path + value.replace("\\", "/")
-        target = within(root, base, candidate)
-        if not target.is_file() and not case_match(root, target):
+        target = resolve_within(base, candidate)
+        if target in seen_samples:
+            return
+        seen_samples.add(target)
+        if not target.is_file() and not case_match(root, target, case_cache):
             missing.add(str(target.relative_to(root)))
 
     def flush_header():
@@ -232,13 +280,17 @@ def validate(root, entry):
     def visit(path, ancestors):
         if path in ancestors or len(ancestors) >= 64:
             raise ValueError("A sample definition includes itself or is nested too deeply.")
-        if path.stat().st_size > MAX_DEFINITION:
-            raise ValueError("A sample definition is too large.")
-        data = path.read_bytes()
-        try:
-            text = data.decode("utf-8-sig")
-        except UnicodeDecodeError:
-            text = data.decode("cp1252", errors="replace")
+        if path in text_cache:
+            text = text_cache[path]
+        else:
+            if path.stat().st_size > MAX_DEFINITION:
+                raise ValueError("A sample definition is too large.")
+            data = path.read_bytes()
+            try:
+                text = data.decode("utf-8-sig")
+            except UnicodeDecodeError:
+                text = data.decode("cp1252", errors="replace")
+            text_cache[path] = text
 
         def skip_to_newline(index):
             newline = text.find("\n", index)
@@ -357,7 +409,7 @@ def validate(root, entry):
                 include_count += 1
                 if include_count > 10000:
                     raise ValueError("A sample definition includes itself or is nested too deeply.")
-                target = within(root, base, _expand(include_path, definitions))
+                target = resolve_within(base, _expand(include_path, definitions))
                 if not target.is_file():
                     missing.add(str(target.relative_to(root)))
                 else:
@@ -439,8 +491,12 @@ def validate(root, entry):
                          "It may be a support file used by another definition.")
 
 
-def case_match(root, target):
+def case_match(root, target, cache=None):
+    key = str(target) if cache is not None else None
+    if cache is not None and key in cache:
+        return cache[key]
     current = root
+    result = False
     for piece in target.relative_to(root).parts:
         direct = current / piece
         if direct.exists():
@@ -448,24 +504,32 @@ def case_match(root, target):
         elif current.is_dir():
             matches = [entry for entry in current.iterdir() if entry.name.casefold() == piece.casefold()]
             if len(matches) != 1:
-                return False
+                result = False
+                break
             current = matches[0]
         else:
-            return False
-    return current.is_file() and current.resolve().is_relative_to(root)
+            result = False
+            break
+    else:
+        result = current.is_file() and current.resolve().is_relative_to(root)
+    if cache is not None:
+        cache[key] = result
+    return result
 
 
 def discover(root, progress):
     candidates = []
-    for path in sorted(root.rglob("*")):
-        if path.is_file() and path.suffix.lower() == ".sfz":
-            relative = path.relative_to(root).as_posix()
-            progress()
-            try:
-                validate(root, path)
-                candidates.append({"path": relative, "error": None})
-            except (OSError, ValueError) as error:
-                candidates.append({"path": relative, "error": str(error)})
+    paths = [path for path in root.rglob("*")
+             if path.suffix.lower() == ".sfz" and path.is_file()]
+    paths.sort()
+    for path in paths:
+        relative = path.relative_to(root).as_posix()
+        progress()
+        try:
+            validate(root, path)
+            candidates.append({"path": relative, "error": None})
+        except (OSError, ValueError) as error:
+            candidates.append({"path": relative, "error": str(error)})
     if not candidates:
         raise ValueError("This archive doesn’t contain any sample definitions.")
     return candidates

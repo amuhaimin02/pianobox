@@ -281,8 +281,8 @@ def immediate_cue(effect):
     return "info"
 
 
-def snapshot_controls(value, presets):
-    controls = normalize_controls(value)
+def snapshot_controls(value, presets, normalized=False):
+    controls = value if normalized else normalize_controls(value)
     actions = []
     for action in ACTIONS:
         entry = {"code": action["code"], "preset": 0,

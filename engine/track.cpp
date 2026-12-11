@@ -11,6 +11,8 @@
 #include <stdexcept>
 #include <utility>
 
+#include <sys/resource.h>
+
 namespace {
 
 constexpr std::uint64_t MaxTrackSeconds = 60 * 60;
@@ -157,7 +159,10 @@ bool read_track_peaks(const std::filesystem::path& path, unsigned per_second,
         1, static_cast<sf_count_t>(details.samplerate) / per_second);
     const auto bucket_count = static_cast<std::size_t>(
         (details.frames + bucket_frames - 1) / bucket_frames);
-    std::vector<std::uint8_t> values(bucket_count, 0);
+    // Track the float peak per bucket and quantize once per bucket below.
+    // Clamping, scaling, and lround are monotonic, so the result matches
+    // quantizing every frame and taking the maximum.
+    std::vector<float> maxima(bucket_count, 0.0f);
     std::vector<float> block(static_cast<std::size_t>(ReadFrames) * details.channels);
     sf_count_t frame = 0;
     while (true) {
@@ -170,11 +175,8 @@ bool read_track_peaks(const std::filesystem::path& path, unsigned per_second,
                 peak = std::max(peak, std::abs(block[static_cast<std::size_t>(index) *
                                                     details.channels + channel]));
             const auto bucket = static_cast<std::size_t>(frame / bucket_frames);
-            if (bucket < values.size()) {
-                const auto value = static_cast<std::uint8_t>(
-                    std::lround(std::clamp(peak, 0.0f, 1.0f) * 255.0f));
-                values[bucket] = std::max(values[bucket], value);
-            }
+            if (bucket < maxima.size())
+                maxima[bucket] = std::max(maxima[bucket], peak);
             ++frame;
         }
     }
@@ -183,6 +185,10 @@ bool read_track_peaks(const std::filesystem::path& path, unsigned per_second,
         error = "The audio file has no playable frames.";
         return false;
     }
+    std::vector<std::uint8_t> values(bucket_count, 0);
+    for (std::size_t bucket = 0; bucket < maxima.size(); ++bucket)
+        values[bucket] = static_cast<std::uint8_t>(
+            std::lround(std::clamp(maxima[bucket], 0.0f, 1.0f) * 255.0f));
     peaks = base64_encode(values);
     return true;
 }
@@ -545,6 +551,7 @@ TrackStream::TrackStream(const std::filesystem::path& path, unsigned rate, doubl
     }
 
     worker_ = std::thread([this] {
+        setpriority(PRIO_PROCESS, 0, 10);
         try {
             run();
         } catch (...) {
@@ -632,6 +639,8 @@ void TrackStream::run() {
         const unsigned produced = decoder_->read(chunk_.data(), count);
         if (produced)
             ring->append(chunk_.data(), produced);
+        else if (!decoder_->ended())
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
         if (decoder_->ended())
             ended_.store(true, std::memory_order_release);
     }

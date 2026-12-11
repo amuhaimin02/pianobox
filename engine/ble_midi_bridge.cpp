@@ -125,8 +125,8 @@ public:
     ~JackMidi() { close(); }
 
     void route(bool receiving, bool sending) {
-        connect(in_, input_, "pianobox:ble_midi_in", receiving, true);
-        sending_ = connect(out_, output_, "pianobox:ble_midi_out", sending, false);
+        connect(in_, input_, "pianobox:ble_midi_in", receiving, true, engine_in_);
+        sending_ = connect(out_, output_, "pianobox:ble_midi_out", sending, false, engine_out_);
     }
 
     void end_session() {
@@ -163,8 +163,16 @@ private:
                 jack_client_close(client);
     }
 
-    bool connect(jack_client_t* client, jack_port_t* port, const char* engine, bool enable, bool to_engine) {
-        if (down || !jack_port_by_name(client, engine))
+    bool connect(jack_client_t* client, jack_port_t* port, const char* engine, bool enable,
+                 bool to_engine, jack_port_t*& cached_engine) {
+        if (down)
+            return false;
+        // Resolve the engine port once, retrying while it is absent. The
+        // handle is only an existence flag: the connected_to check below
+        // still runs by name every tick so external changes are seen.
+        if (!cached_engine)
+            cached_engine = jack_port_by_name(client, engine);
+        if (!cached_engine)
             return false;
         if (bool(jack_port_connected_to(port, engine)) == enable)
             return enable;
@@ -239,6 +247,8 @@ private:
     jack_client_t* out_{};
     jack_port_t* input_{};
     jack_port_t* output_{};
+    jack_port_t* engine_in_{};
+    jack_port_t* engine_out_{};
     unsigned input_session_{1};
     bool sending_{};
 };
@@ -638,7 +648,9 @@ private:
         send_pending();
         const auto now = g_get_monotonic_time();
         if (now >= next_update_) {
-            next_update_ = now + AdapterRefreshMicroseconds;
+            const gint64 interval = registered_ && !advertisement_.empty()
+                ? 5 * AdapterRefreshMicroseconds : AdapterRefreshMicroseconds;
+            next_update_ = now + interval;
             update_adapter();
         }
     }

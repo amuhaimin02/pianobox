@@ -5,6 +5,7 @@ import platform
 import shutil
 import socket
 import subprocess
+import time
 from pathlib import Path
 
 VERSION_FILE = Path(__file__).resolve().parents[2] / "VERSION"
@@ -110,14 +111,34 @@ def shutdown():
     _run("poweroff")
 
 
+_static_info = None
+_addresses_cache = ([], 0.0)
+
+
+def _static():
+    global _static_info
+    if _static_info is None:
+        _static_info = {
+            "version": _version(),
+            "hostname": socket.gethostname(),
+            "model": _model(),
+            "os": _os(),
+            "kernel": platform.release() or "Unknown",
+        }
+    return _static_info
+
+
+def _addresses_cached():
+    global _addresses_cache
+    now = time.monotonic()
+    if now >= _addresses_cache[1]:
+        _addresses_cache = (_addresses(), now + 30)
+    return list(_addresses_cache[0])
+
+
 def info():
-    return {
-        "version": _version(),
-        "hostname": socket.gethostname(),
-        "model": _model(),
-        "os": _os(),
-        "kernel": platform.release() or "Unknown",
+    return _static() | {
         "uptime": _uptime(),
-        "addresses": _addresses(),
+        "addresses": _addresses_cached(),
         "control": available(),
     }

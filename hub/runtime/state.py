@@ -8,6 +8,7 @@ import os
 import socket
 import sqlite3
 import tempfile
+import threading
 import time
 from pathlib import Path
 
@@ -282,23 +283,48 @@ def normalize_selection(value):
     return {"kind": kind, "id": identifier}
 
 
+def _normalize_setting(key, value):
+    if key in ("output", "midi_input"):
+        return value if isinstance(value, str) else ""
+    if key == "selection":
+        return normalize_selection(value)
+    if key == "volumes":
+        return volumes.normalize(value)
+    if key == "pitch":
+        return pitch.normalize(value)
+    if key == "controls":
+        return normalize_controls(value)
+    if key == "performance":
+        return normalize_performance(value)
+    if key == "velocity":
+        return velocity.normalize(value)
+    if key == "metronome":
+        return normalize_metronome(value)
+    if key == "tracks":
+        return track_settings.normalize(value)
+    if key == "power":
+        return power_settings.normalize(value)
+    if key == "general":
+        return general_settings.normalize(value)
+    if key == "setup":
+        return setup_settings.normalize(value)
+    return value
+
+
+def _normalize_settings(loaded):
+    values = {key: loaded.get(key, default) for key, default in DEFAULTS.items()}
+    return {key: _normalize_setting(key, value) for key, value in values.items()}
+
+
 def settings(db):
     loaded = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
-    values = {key: loaded.get(key, default) for key, default in DEFAULTS.items()}
-    values["output"] = values["output"] if isinstance(values["output"], str) else ""
-    values["midi_input"] = values["midi_input"] if isinstance(values["midi_input"], str) else ""
-    values["selection"] = normalize_selection(values["selection"])
-    values["volumes"] = volumes.normalize(values.get("volumes"))
-    values["pitch"] = pitch.normalize(values.get("pitch"))
-    values["controls"] = normalize_controls(values.get("controls"))
-    values["performance"] = normalize_performance(values.get("performance"))
-    values["velocity"] = velocity.normalize(values.get("velocity"))
-    values["metronome"] = normalize_metronome(values.get("metronome"))
-    values["tracks"] = track_settings.normalize(values.get("tracks"))
-    values["power"] = power_settings.normalize(values.get("power"))
-    values["general"] = general_settings.normalize(values.get("general"))
-    values["setup"] = setup_settings.normalize(values.get("setup"))
-    return values
+    return _normalize_settings(loaded)
+
+
+def settings_subset(db, keys):
+    """Normalize only the requested settings, falling back to defaults."""
+    loaded = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])
+    return {key: _normalize_setting(key, loaded.get(key, DEFAULTS.get(key))) for key in keys}
 
 
 def save_settings(db, values):
@@ -317,8 +343,12 @@ def recording_rows(db):
     return db.execute("SELECT * FROM recordings ORDER BY created DESC, id DESC").fetchall()
 
 
-def preset_rows(db):
-    rows = db.execute("SELECT * FROM presets ORDER BY position, id").fetchall()
+def preset_rows(db, limit=None):
+    query = "SELECT * FROM presets ORDER BY position, id"
+    if limit is not None:
+        rows = db.execute(query + " LIMIT ?", (limit,)).fetchall()
+    else:
+        rows = db.execute(query).fetchall()
     presets = {row["id"]: dict(row) | {"slots": {}} for row in rows}
     slots = db.execute(
         "SELECT ps.preset, ps.slot, ps.gain_db, ps.octave_shift, i.id AS instrument, i.name AS instrument_name, "
@@ -369,7 +399,7 @@ def engine_snapshot(db):
                           "white": velocity.curve_table(white),
                           "black": velocity.curve_table(black)}
     presets = preset_rows(db)
-    values["controls"] = snapshot_controls(values["controls"], presets)
+    values["controls"] = snapshot_controls(values["controls"], presets, normalized=True)
     values["cues"] = saved["general"]["cues"]
     values["instruments"] = {
         str(row["id"]): {
@@ -443,24 +473,37 @@ def engine_online():
     return (RUNTIME / "control.sock").exists()
 
 
+_WAKE_LOCK = threading.Lock()
+_wake_failed_at = None
+
+
 def wake_audio():
     """Leave idle sleep, if the engine service is waiting for a wake request."""
+    global _wake_failed_at
     path = RUNTIME / "wake.sock"
     if not path.exists():
         return engine_online()
-    try:
-        with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
-            connection.settimeout(1)
-            connection.connect(str(path))
-            connection.sendall(b"wake\n")
-    except OSError:
-        pass
-    deadline = time.monotonic() + 5.0
-    while time.monotonic() < deadline:
+    with _WAKE_LOCK:
         if engine_online():
+            _wake_failed_at = None
             return True
-        time.sleep(0.05)
-    return False
+        if _wake_failed_at is not None and time.monotonic() - _wake_failed_at < 2.0:
+            return engine_online()
+        try:
+            with socket.socket(socket.AF_UNIX, socket.SOCK_STREAM) as connection:
+                connection.settimeout(1)
+                connection.connect(str(path))
+                connection.sendall(b"wake\n")
+        except OSError:
+            pass
+        deadline = time.monotonic() + 5.0
+        while time.monotonic() < deadline:
+            if engine_online():
+                _wake_failed_at = None
+                return True
+            time.sleep(0.05)
+        _wake_failed_at = time.monotonic()
+        return False
 
 
 def engine(command, **arguments):

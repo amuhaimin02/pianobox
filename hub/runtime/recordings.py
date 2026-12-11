@@ -2,6 +2,7 @@
 
 import base64
 import json
+import logging
 import math
 import os
 import re
@@ -10,6 +11,13 @@ from datetime import datetime
 from pathlib import Path
 
 from . import jobs, state
+
+LOG = logging.getLogger(__name__)
+
+# Files that failed registration, keyed by file name to the stat captured
+# before the failed attempt. An unchanged stat skips the re-parse; a changed
+# file (or a deleted one, pruned each cycle) is retried.
+_UNREGISTERED: dict[str, tuple] = {}
 
 MAX_RECORDING_SECONDS = 3 * 60 * 60
 MAX_RENDER_SECONDS = 2 * 60 * 60
@@ -393,8 +401,27 @@ def sync_recordings():
 
     with state.database() as db:
         known = {row["file"]: row["id"] for row in db.execute("SELECT id,file FROM recordings")}
+    for filename in list(_UNREGISTERED):
+        if filename not in files or filename in known:
+            del _UNREGISTERED[filename]
     for filename in files.keys() - known.keys():
-        register_recording(files[filename])
+        path = files[filename]
+        try:
+            stat = path.stat()
+        except OSError:
+            continue
+        key = (stat.st_ino, stat.st_mtime_ns, stat.st_size)
+        if _UNREGISTERED.get(filename) == key:
+            continue
+        if register_recording(path):
+            _UNREGISTERED.pop(filename, None)
+        elif not path.with_suffix(".json.trimming").exists():
+            # A stat-keyed failure: the file settling after a mid-load change
+            # yields a different key, so the next cycle retries it.
+            if _UNREGISTERED.get(filename) != key:
+                LOG.warning("Could not register recording %s; will retry when the file changes.",
+                            filename)
+            _UNREGISTERED[filename] = key
     missing = known.keys() - files.keys()
     if missing:
         with state.database(write=True) as db:
@@ -407,22 +434,33 @@ def sync_recordings():
 
 
 def register_recording(path):
+    """Register one engine recording file.
+
+    Return True when the file is registered or deliberately skipped (a row
+    already exists, or a ``.json.trimming`` marker guards a trim in
+    progress), and False when registration failed or the file changed
+    mid-load. Database errors propagate to the caller.
+    """
     try:
         original = path.stat()
         meta, events = load(path)
         trimmed = trim_silence(events)
         peaks, rate = waveform(trimmed)
         meta["created"] = meta["created"] or int(original.st_mtime)
+        expected = original
+        if trimmed != events:
+            if path.with_suffix(".json.trimming").exists():
+                return True
+            write_file(path, meta, trimmed)
+            expected = path.stat()
         with state.database(write=True) as db:
             if db.execute("SELECT 1 FROM recordings WHERE id=?", (path.stem,)).fetchone():
-                return
+                return True
             if path.with_suffix(".json.trimming").exists():
-                return
+                return True
             current = path.stat()
-            if (original.st_ino, original.st_mtime_ns) != (current.st_ino, current.st_mtime_ns):
-                return
-            if trimmed != events:
-                write_file(path, meta, trimmed)
+            if (expected.st_ino, expected.st_mtime_ns) != (current.st_ino, current.st_mtime_ns):
+                return False
             name = (auto_record_name(meta["created"]) if meta["auto_record"]
                     else default_name(meta["created"]))
             selection = meta["selection"]
@@ -430,13 +468,14 @@ def register_recording(path):
                 "INSERT INTO recordings "
                 "(id,name,file,duration,events,size,bpm,beats,selection_kind,"
                 "selection_id,selection_name,created) VALUES (?,?,?,?,?,?,?,?,?,?,?,?)",
-                (path.stem, name, path.name, duration(trimmed), len(trimmed), path.stat().st_size,
+                (path.stem, name, path.name, duration(trimmed), len(trimmed), current.st_size,
                  meta["bpm"], meta["beats"], selection["kind"], selection["id"],
                  selection_name(db, selection["kind"], selection["id"]) or "", meta["created"]))
             db.execute("INSERT INTO recording_peaks VALUES (?,?,?)", (path.stem, peaks, rate))
+            return True
     except (OSError, ValueError):
         # A file may disappear during reconciliation or be unreadable.
-        return
+        return False
 
 
 def wav_size(duration_seconds):
