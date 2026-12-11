@@ -258,8 +258,8 @@ support is unavailable, with the controls disabled.
 | Page | Features and setting names |
 | --- | --- |
 | **Setup guide** | Reopens the first-run guide for audio, MIDI, first sound, and the keyboard test. Saved device and sound choices are kept. |
-| **General** | Theme, separate Home keyboard and chord switches, and confirmation sounds (cues). Turning off both Home displays stops held-key updates to the browser. |
-| **Devices** | `output` is the selected audio device ID from `outputs`. PianoBox waits for a disconnected selected device. `midi_input` is the selected MIDI input label. `performance` stores audio buffer, buffering safety, and notes-at-once settings, shown inline on the card. Auto follows output capabilities with a fallback of 512 frames and three periods. Default polyphony is 32 on Raspberry Pi 4, Pi 400, and Compute Module 4, and 64 elsewhere. Output, buffer, or period changes restart the engine. Polyphony changes reload the active sound. The audio dropout (underrun) count resets when performance settings change. `power.sleep_minutes` is the idle audio sleep timeout, shown as **Idle power**. |
+| **General** | Theme, separate Home keyboard and chord switches, confirmation sounds (cues), and **Power management**. Turning off both Home displays stops held-key updates to the browser. Power management holds **Sleep audio** (`power.sleep_minutes`, the idle audio sleep timeout) and **Keep screen on**, a preference stored only in this browser. |
+| **Devices** | `output` is the selected audio device ID from `outputs`. PianoBox waits for a disconnected selected device. `midi_input` is the selected MIDI input label. `performance` stores audio buffer, buffering safety, and notes-at-once settings, shown inline on the card. Auto follows output capabilities with a fallback of 512 frames and three periods. Default polyphony is 32 on Raspberry Pi 4, Pi 400, and Compute Module 4, and 64 elsewhere. Output, buffer, or period changes restart the engine. Polyphony changes reload the active sound. The audio dropout (underrun) count resets when performance settings change. |
 | **Controls** | `controls` holds hold-keys assignments, shortcut assignments, and pedal functions. There are no assignments by default. A shortcut can have multiple inputs, and each input belongs to one assignment. Hold the **Hold keys** inputs for note shortcuts. They still play normally, and the action key's note is suppressed during the gesture. Pedal shortcuts trigger directly. The three pedal inputs (CC67, CC66, CC64) can each be mapped to una corda, sostenuto, or sustain. |
 | **Calibration** | `velocity` stores the mode, separate white and black key curves, and the **Bass–treble response** amount. Drag the Soft, Medium, and Hard points or use **Auto-calibrate** to collect both colours over three rounds and review the averages before applying. Turning Calibration off bypasses the curves and the bass–treble adjustment while preserving both settings. |
 | **System** | Version, computer name, model, OS, kernel, uptime, and clickable network addresses. When a Hub PIN is set, an **Access** card offers **Log out**. **Restart services**, **Restart computer**, and **Shut down computer** require confirmation. |
@@ -291,7 +291,7 @@ The systemd unit grants a realtime priority limit of 20. The standalone
 JACK dummy probe uses normal scheduling so it can run as an ordinary user.
 
 **Idle audio sleep** is off by default. Choose 15 minutes, 30 minutes, 1 hour,
-or 2 hours on **Settings → Devices**. After that long without notes, pedals,
+or 2 hours on **Settings → General → Power management**. After that long without notes, pedals,
 track or recording playback, the metronome, Bluetooth audio, or a connected
 Bluetooth MIDI app, the engine stops JACK and releases the audio interface so a
 USB device can power down. A USB MIDI note or pedal, a new Bluetooth audio
@@ -300,6 +300,17 @@ with a **Wake** button. The first MIDI event that wakes the box may not sound.
 A Bluetooth MIDI app cannot wake a sleeping box, so connect it before the timer
 runs out or wake the box from the Hub. Sleeping clears the Auto-record buffer
 and forgets the loaded track or recording position.
+
+**Keep screen on** is off by default and is a preference of this browser on this
+device only — it is not stored on the box, so it can differ between phones and
+computers. While it is on and the Hub tab is visible, the Hub asks the browser
+to keep the screen awake: with the Screen Wake Lock API where the browser
+supports it, otherwise with a tiny silent looping video (the Hub is served over
+plain HTTP on a LAN, where Wake Lock is unavailable). Hiding or closing the tab
+releases it, and it is requested again when the Hub becomes visible; some
+browsers, notably Safari, only grant it after a tap. Keeping the screen awake
+uses more battery, and the phone's own settings and battery saver can still
+turn the screen off.
 
 ## Shared Hub interactions and state
 

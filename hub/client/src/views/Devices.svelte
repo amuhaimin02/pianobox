@@ -4,7 +4,7 @@
   import CardState from '../components/CardState.svelte'
   import { createDraft } from '../draft.svelte.ts'
   import { createResource, hub, watchError } from '../state.svelte.ts'
-  import type { Output, PowerSettings } from '../types'
+  import type { Output } from '../types'
 
   const deviceData = createResource<{
     output: string; midi_input: string; outputs: Output[]; inputs: string[]
@@ -15,12 +15,8 @@
     resolved: { buffer: number; periods: number; polyphony: number }
     buffers: number[]; periods: number[]; polyphonies: number[]
   }>('/settings/performance')
-  const powerData = createResource<{
-    power: PowerSettings; sleep_minutes: number[]
-  }>('/settings/power')
   watchError(() => deviceData.error)
   watchError(() => performanceData.error)
-  watchError(() => powerData.error)
 
   const deviceForm = createDraft(
     '/settings/devices', () => deviceData.data,
@@ -28,10 +24,6 @@
   const performanceForm = createDraft(
     '/settings/performance', () => performanceData.data,
     value => ({ ...value.performance }), performanceData.refresh, true)
-  const powerForm = createDraft(
-    '/settings/power', () => powerData.data,
-    value => ({ sleep_minutes: value.power.sleep_minutes }), powerData.refresh, true)
-
   const outputs = $derived(hub.status?.outputs ?? deviceData.data?.outputs ?? [])
   const inputs = $derived(hub.status?.inputs ?? deviceData.data?.inputs ?? [])
   const ms = (frames: number) => (frames / 48).toFixed(1)
@@ -124,42 +116,6 @@
                  message={performanceData.error && !performanceData.loading
                    ? 'Couldn’t load audio performance.' : 'Loading audio performance…'}
                  retry={performanceData.refresh} />
-    </Card>
-  {/if}
-
-  {#if powerData.data && powerForm.draft}
-    {@const draft = powerForm.draft}
-    <Card as="form" class="stack" title="Idle power"
-          onsubmit={(event: SubmitEvent) => event.preventDefault()}
-          onchange={() => powerForm.apply()}>
-      <div class="fields single">
-        <label>Sleep audio
-          <select bind:value={draft.sleep_minutes} disabled={powerForm.busy}>
-            {#each powerData.data.sleep_minutes as value (value)}
-              <option value={value}>{value === 0 ? 'Never'
-                : value === 60 ? '1 hour' : value === 120 ? '2 hours'
-                : value + ' minutes'}</option>
-            {/each}
-          </select>
-          <small>
-            Stops the audio engine after this long without playing. A key press,
-            Bluetooth audio, or the Hub wakes it.
-          </small>
-        </label>
-      </div>
-      {#if draft.sleep_minutes}
-        <p class="card-note">
-          A Bluetooth MIDI app cannot wake a sleeping box. Connect it before the
-          timer runs out, or use Wake in the Hub.
-        </p>
-      {/if}
-    </Card>
-  {:else}
-    <Card class="stack" title="Idle power">
-      <CardState state={powerData.error && !powerData.loading ? 'error' : 'loading'}
-                 message={powerData.error && !powerData.loading
-                   ? 'Couldn’t load idle power settings.' : 'Loading idle power settings…'}
-                 retry={powerData.refresh} />
     </Card>
   {/if}
 </section>

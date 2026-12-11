@@ -4,8 +4,10 @@
   import SelectField from '../components/SelectField.svelte'
   import Switch from '../components/Switch.svelte'
   import { createDraft } from '../draft.svelte.ts'
+  import { keepScreen, setKeepScreen } from '../keepScreen.svelte.ts'
   import { createResource, refreshStatus, watchError } from '../state.svelte.ts'
   import { setTheme, theme, type ThemePreference } from '../theme.svelte.ts'
+  import type { PowerSettings } from '../types'
 
   const themes: { value: ThemePreference; label: string }[] = [
     { value: 'auto', label: 'Auto' },
@@ -21,6 +23,14 @@
   const form = createDraft('/settings/general', () => general.data,
     value => ({ keyboard: value.keyboard, chords: value.chords, cues: value.cues }),
     refreshAll, true)
+
+  const powerData = createResource<{
+    power: PowerSettings; sleep_minutes: number[]
+  }>('/settings/power')
+  watchError(() => powerData.error)
+  const powerForm = createDraft(
+    '/settings/power', () => powerData.data,
+    value => ({ sleep_minutes: value.power.sleep_minutes }), powerData.refresh, true)
 </script>
 
 <section class="page settings-page">
@@ -64,4 +74,42 @@
                  retry={general.refresh} />
     </Card>
   {/if}
+  <Card class="stack" title="Power management">
+    <Switch checked={keepScreen.enabled} onchange={value => setKeepScreen(value)}>
+      <span class="setting-copy">
+        <strong>Keep screen on</strong>
+        <small>Keep this device’s screen awake while the Hub is open here. Uses more battery.</small>
+      </span>
+    </Switch>
+    {#if powerForm.draft}
+      {@const draft = powerForm.draft}
+      <div class="fields single">
+        <label>Sleep audio
+          <select bind:value={draft.sleep_minutes} disabled={powerForm.busy}
+                  onchange={() => powerForm.apply()}>
+            {#each powerData.data?.sleep_minutes ?? [] as value (value)}
+              <option value={value}>{value === 0 ? 'Never'
+                : value === 60 ? '1 hour' : value === 120 ? '2 hours'
+                : value + ' minutes'}</option>
+            {/each}
+          </select>
+          <small>
+            Stops the audio engine after this long without playing. A key press,
+            Bluetooth audio, or the Hub wakes it.
+          </small>
+        </label>
+      </div>
+      {#if draft.sleep_minutes}
+        <p class="card-note">
+          A Bluetooth MIDI app cannot wake a sleeping box. Connect it before the
+          timer runs out, or use Wake in the Hub.
+        </p>
+      {/if}
+    {:else}
+      <p class="card-note">
+        {powerData.error && !powerData.loading
+          ? 'Couldn’t load idle power settings.' : 'Loading idle power settings…'}
+      </p>
+    {/if}
+  </Card>
 </section>
