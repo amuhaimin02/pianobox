@@ -52,12 +52,17 @@ def trimmed_name(db, name):
         index += 1
 
 
+def clock_label(moment):
+    hour = moment.hour % 12 or 12
+    return f"{hour}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
+
+
 def default_name(created, sound=""):
     try:
         moment = datetime.fromtimestamp(int(created))
     except (OSError, OverflowError, TypeError, ValueError):
         moment = datetime.now()
-    label = f"Recording · {moment.day} {MONTHS[moment.month - 1]}, {moment:%H:%M}"
+    label = f"Recording · {moment.day} {MONTHS[moment.month - 1]}, {clock_label(moment)}"
     return label
 
 
@@ -66,7 +71,7 @@ def auto_record_name(created):
         moment = datetime.fromtimestamp(int(created))
     except (OSError, OverflowError, TypeError, ValueError):
         moment = datetime.now()
-    return f"Auto-record {moment.day} {MONTHS[moment.month - 1]}, {moment:%H:%M}"
+    return f"Auto-record {moment.day} {MONTHS[moment.month - 1]}, {clock_label(moment)}"
 
 
 def date_label(created):
@@ -74,7 +79,7 @@ def date_label(created):
         moment = datetime.fromtimestamp(int(created))
     except (OSError, OverflowError, TypeError, ValueError):
         return ""
-    return f"{moment.day} {MONTHS[moment.month - 1]}, {moment:%H:%M}"
+    return f"{moment.day} {MONTHS[moment.month - 1]}, {clock_label(moment)}"
 
 
 def _valid_status(value):

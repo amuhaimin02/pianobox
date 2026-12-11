@@ -39,7 +39,7 @@ const downloadName = (name, format) => {
 }
 const dayKey = date => date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate())
 const clock = seconds => new Date(seconds * 1000)
-  .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' })
+  .toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit', hour12: true })
 const output = [{ id: 'usb', name: 'USB Audio DAC' }, { id: 'hdmi', name: 'HDMI output', hdmi: true }]
 const inputs = ['Yamaha P-125', 'USB MIDI Interface']
 const emptyTrack = () => ({
@@ -964,7 +964,7 @@ export function demoApi() {
       recordingAt = now()
     } else if (action === 'auto-record' && subaction === 'save') {
       const label = new Date().toLocaleString(undefined, {
-        day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit',
+        day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true,
       })
       recordings.unshift(newTake('Auto-record ' + label, 120))
     } else if (action === 'auto-record' && subaction === 'play') {

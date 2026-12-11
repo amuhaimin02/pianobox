@@ -35,7 +35,7 @@ export function dateTime(seconds = 0) {
   if (Number.isNaN(moment.getTime())) return ''
   return moment.toLocaleString(undefined, {
     year: 'numeric', month: 'numeric', day: 'numeric',
-    hour: 'numeric', minute: '2-digit',
+    hour: 'numeric', minute: '2-digit', hour12: true,
   }).replace(',', '')
 }
 

@@ -28,11 +28,13 @@ test('transfer progress shows percent and transferred bytes', () => {
   assert.equal(transferProgress(34_500_000, 0), '34.5 MB')
 })
 
-test('timestamps show a numeric date and time without a separator comma', () => {
+test('timestamps show a numeric date and 12-hour time without a separator comma', () => {
   const label = dateTime(new Date(2026, 11, 8, 15, 45).getTime() / 1000)
   assert.ok(label.includes('2026'))
-  assert.ok(label.includes('3:45') || label.includes('15:45'))
+  assert.ok(label.includes('3:45 PM'))
+  assert.ok(!label.includes('15:45'))
   assert.ok(!label.includes(','))
+  assert.ok(dateTime(new Date(2026, 11, 8, 0, 5).getTime() / 1000).includes('12:05 AM'))
   assert.equal(dateTime(Number.NaN), '')
 })
 
