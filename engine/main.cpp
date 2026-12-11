@@ -48,6 +48,10 @@ constexpr int TrackLoopOff = 0;
 constexpr int TrackLoopOne = 1;
 constexpr int TrackLoopAll = 2;
 constexpr double TrackRestartSeconds = 3.0;
+constexpr int RecordingLoopOff = TrackLoopOff;
+constexpr int RecordingLoopOne = TrackLoopOne;
+constexpr int RecordingLoopAll = TrackLoopAll;
+constexpr double RecordingRestartSeconds = TrackRestartSeconds;
 static volatile std::sig_atomic_t running = 1;
 
 float percent_gain(int percent) {
@@ -234,6 +238,11 @@ std::vector<unsigned char> recording_waveform(const RecordingBuffer& buffer, uns
     return peaks;
 }
 
+struct RecordingItem {
+    int kind{SelectionNone};
+    int id{};
+};
+
 struct PlaybackLoad {
     std::unique_ptr<RecordingPlayer::Playback> playback;
     std::unique_ptr<Performance> performance;
@@ -275,6 +284,7 @@ public:
             finish_recording();
             finish_playback_load();
             auto_advance_track();
+            auto_advance_recording();
             const auto now = std::chrono::steady_clock::now();
             if (now >= next_ports_) {
                 update_ports();
@@ -422,6 +432,41 @@ private:
         track_shuffle_ = shuffle;
         track_order_ = std::move(order);
         track_items_ = std::move(items);
+        auto* recording_settings = member(config_.get(), "recordings");
+        int recording_loop = RecordingLoopOff;
+        if (auto* mode = member(recording_settings, "loop"); mode) {
+            const std::string value = string_value(mode);
+            if (value == "one")
+                recording_loop = RecordingLoopOne;
+            else if (value == "all" ||
+                     (json_object_get_type(mode) == json_type_boolean && json_object_get_boolean(mode)))
+                recording_loop = RecordingLoopAll;
+        }
+        settings.recording_loop = recording_loop;
+        recording_loop_ = recording_loop;
+        std::vector<std::string> recording_order;
+        if (auto* entries = member(config_.get(), "recording_order");
+            entries && json_object_is_type(entries, json_type_array)) {
+            const auto count = json_object_array_length(entries);
+            recording_order.reserve(count);
+            for (size_t index = 0; index < count; ++index) {
+                const auto value = string_value(json_object_array_get_idx(entries, index));
+                if (!value.empty())
+                    recording_order.push_back(value);
+            }
+        }
+        std::unordered_map<std::string, RecordingItem> recording_items;
+        if (auto* entries = member(config_.get(), "recording_items");
+            entries && json_object_is_type(entries, json_type_object)) {
+            json_object_object_foreach(entries, key, value) {
+                RecordingItem item;
+                item.kind = parse_kind(member(value, "selection_kind"));
+                item.id = int_member(value, "selection_id", 0);
+                recording_items[key] = item;
+            }
+        }
+        recording_order_ = std::move(recording_order);
+        recording_items_ = std::move(recording_items);
         if (!active_track_id_.empty() && !track_items_.count(active_track_id_)) {
             engine_.tracks.request_stop();
             active_track_id_.clear();
@@ -994,6 +1039,85 @@ private:
             advance_track(1, true);
     }
 
+    bool restart_recording(bool preserve_paused) {
+        if (!recording_ready() || engine_.recording_player.duration() <= 0)
+            return false;
+        engine_.recording_player.request_restart(preserve_paused);
+        return true;
+    }
+
+    bool restart_current_recording(bool preserve_paused) {
+        if (!recording_ready() || engine_.recording_player.duration() <= 0 ||
+            playback_id_ == "auto_record")
+            return false;
+        if (!engine_.recording_player.finished() || recording_loop_ == RecordingLoopOne)
+            return restart_recording(preserve_paused);
+        // A finished take's performance was released unless Loop One kept
+        // it, so starting it again needs a fresh load.
+        return start_recording(playback_id_);
+    }
+
+    bool start_recording(const std::string& id) {
+        auto found = recording_items_.find(id);
+        if (found == recording_items_.end())
+            return false;
+        if (id == playback_id_ && recording_ready() && playback_error_.empty() &&
+            !engine_.recording_player.finished())
+            return restart_recording(false);
+        std::string failure;
+        return play_recording(id, found->second.kind, found->second.id, failure);
+    }
+
+    bool advance_recording(int direction, bool automatic) {
+        const std::string current = playback_id_;
+        const bool queued = recording_items_.count(current) != 0;
+        if (!automatic && direction < 0 && queued && recording_ready() &&
+            engine_.recording_player.position() > RecordingRestartSeconds)
+            return restart_current_recording(true);
+        if (automatic && recording_loop_ == RecordingLoopOne) {
+            if (current.empty() || playback_loading_.valid())
+                return false;
+            return restart_recording(false);
+        }
+        if (current == "auto_record")
+            return false;
+        auto found = std::find(recording_order_.begin(), recording_order_.end(), current);
+        auto index = found == recording_order_.end()
+            ? (direction > 0 ? std::ptrdiff_t{-1} : std::ptrdiff_t{0})
+            : std::distance(recording_order_.begin(), found);
+        for (size_t attempt = 0; attempt <= recording_order_.size(); ++attempt) {
+            index += direction;
+            if (index < 0) {
+                if (recording_loop_ != RecordingLoopAll)
+                    return direction < 0 && queued && restart_current_recording(true);
+                index = static_cast<std::ptrdiff_t>(recording_order_.size()) - 1;
+            } else if (index >= static_cast<std::ptrdiff_t>(recording_order_.size())) {
+                if (recording_loop_ != RecordingLoopAll) {
+                    if (!automatic && direction > 0 && recording_loop_ == RecordingLoopOne &&
+                        recording_order_.size() == 1 && queued)
+                        return restart_current_recording(false);
+                    return false;
+                }
+                index = 0;
+            }
+            if (index < 0 || index >= static_cast<std::ptrdiff_t>(recording_order_.size()))
+                return false;
+            const auto& id = recording_order_[static_cast<size_t>(index)];
+            if (recording_items_.count(id)) {
+                if (start_recording(id))
+                    return true;
+                if (!automatic)
+                    return false;
+            }
+        }
+        return false;
+    }
+
+    void auto_advance_recording() {
+        if (engine_.recording_player.consume_finished() && !playback_id_.empty())
+            advance_recording(1, true);
+    }
+
     void update_ports() {
         if (engine_.jack_down.load())
             return;
@@ -1478,6 +1602,13 @@ private:
             }
             add_bool("ok", !member(result.get(), "error"));
             add_recording_playback();
+        } else if (name == "recording-next" || name == "recording-previous") {
+            read_snapshot();
+            if (!advance_recording(name == "recording-next" ? 1 : -1, false))
+                add_string("error", name == "recording-next" ? "No next recording." : "No previous recording.");
+            add_bool("ok", !member(result.get(), "error"));
+            add_recorder();
+            add_recording_playback();
         } else if (name == "recording-marks") {
             auto parse_mark = [&](const char* field, double& value) {
                 auto* item = member(request, field);
@@ -1611,6 +1742,9 @@ private:
     std::mt19937 track_random_{std::random_device{}()};
     std::string active_track_id_, pending_track_id_, queued_track_id_;
     std::string track_error_;
+    int recording_loop_{RecordingLoopOff};
+    std::vector<std::string> recording_order_;
+    std::unordered_map<std::string, RecordingItem> recording_items_;
     bool track_cancelled_{false};
     unsigned polyphony_{64};
     std::uint64_t notes_cursor_{};

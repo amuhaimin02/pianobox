@@ -169,6 +169,8 @@ public:
     static std::unique_ptr<Playback> prepare(std::unique_ptr<RecordingBuffer> buffer);
     void publish(std::unique_ptr<Playback> playback);
     void request_stop();
+    void request_restart(bool preserve_paused);
+    bool consume_finished();
     void set_paused(bool paused);
     void request_seek(double seconds);
     void set_marks(double a, double b);
@@ -224,6 +226,8 @@ private:
     std::atomic<bool> playing_{false};
     std::atomic<bool> paused_{false};
     std::atomic<bool> finished_{false};
+    std::atomic<bool> finish_pending_{false};
+    std::atomic<std::int64_t> restart_request_{-1};
     std::atomic<std::int64_t> pause_request_{-1};
     std::atomic<std::int64_t> seek_request_{-1};
     std::atomic<std::int64_t> mark_a_{-1};

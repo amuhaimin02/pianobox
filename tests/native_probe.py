@@ -246,7 +246,74 @@ def exercise_recording_transport(state, send):
     until(lambda: playback()["a"] is None and playback()["b"] is None)
     assert state.engine("record-stop-play")["ok"]
     until(lambda: not playback()["playing"])
+
+    other = "f" * 32
+    other_path = state.RECORDINGS / f"{other}.json"
+    other_path.write_text(json.dumps({"selection": selection, "events": [
+        [1.0, 0x90, 62, 100], [1.1, 0xB0, 64, 127],
+        [3.0, 0x80, 62, 0], [4.0, 0xB0, 64, 0],
+    ]}))
+    with state.database(write=True) as db:
+        for identifier, created in ((take, 1700000002), (other, 1700000003)):
+            db.execute("INSERT OR REPLACE INTO recordings "
+                       "(id,name,file,duration,created,selection_kind,selection_id) "
+                       "VALUES (?,?,?,?,?,?,?)",
+                       (identifier, identifier, identifier + ".json", 4.0, created,
+                        "instrument", 1))
+    state.sync_engine_state()
+    time.sleep(0.3)
+
+    def recording_loop(mode):
+        with state.database(write=True) as db:
+            values = state.settings(db)
+            state.save_settings(db, values | {"recordings": {"loop": mode}})
+        state.sync_engine_state()
+        time.sleep(0.25)
+
+    def playing_take():
+        current = playback()
+        return current if current["playing"] else None
+
+    def wait_take(identifier):
+        until(lambda: (playing_take() or {}).get("id") == identifier)
+
+    recording_loop("off")
+    assert state.engine("record-play", id=take, selection=selection)["ok"]
+    wait_take(take)
+    assert not state.engine("recording-next")["ok"], \
+        "next past the last recording succeeded with loop off"
+    assert state.engine("recording-previous")["ok"]
+    wait_take(other)
+    assert state.engine("recording-seek", position=1.0)["ok"]
+    until(lambda: playback()["position"] >= 1.0)
+    assert state.engine("recording-previous")["ok"], "previous at the first recording did not restart it"
+    until(lambda: playing_take() and playing_take()["id"] == other
+          and playing_take()["position"] < 1.0)
+    assert state.engine("recording-seek", position=3.5)["ok"]
+    until(lambda: playback()["position"] >= 3.4)
+    assert state.engine("recording-previous")["ok"]
+    until(lambda: playing_take() and playing_take()["id"] == other
+          and playing_take()["position"] < 2.0)
+    assert state.engine("recording-next")["ok"]
+    wait_take(take)
+    recording_loop("all")
+    assert state.engine("recording-next")["ok"]
+    wait_take(other)
+    recording_loop("one")
+    assert state.engine("recording-seek", position=3.8)["ok"]
+    until(lambda: playing_take() and playing_take()["id"] == other
+          and playing_take()["position"] < 1.0, timeout=8)
+    recording_loop("all")
+    assert state.engine("recording-seek", position=3.8)["ok"]
+    wait_take(take)
+    recording_loop("off")
+    assert state.engine("record-stop-play")["ok"]
+    until(lambda: not playback()["playing"])
+    with state.database(write=True) as db:
+        db.execute("DELETE FROM recordings WHERE id IN (?,?)", (take, other))
+    state.sync_engine_state()
     path.unlink()
+    other_path.unlink()
 
 
 def main():

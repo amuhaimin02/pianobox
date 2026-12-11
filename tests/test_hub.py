@@ -28,7 +28,8 @@ from unittest.mock import MagicMock, call, patch
 from api import app, auth, events
 from runtime import (actions, audio_sleep, bluetooth, control_service, controls, general,
                      engine_service, jobs, library, metronome, performance, pitch, power,
-                     recordings, setup, state, tracking, tracks, velocity, volumes, worker)
+                     recordings, recordings_settings, setup, state, tracking, tracks,
+                     velocity, volumes, worker)
 import wsgi
 
 
@@ -3218,7 +3219,38 @@ class HubTest(unittest.TestCase):
             control.assert_called_with("recording-seek", position=10800)
             self.assertEqual(self.client.post("/recordings/seek",
                                               json={"position": 10800.001}).status_code, 400)
+            self.assertEqual(self.client.post("/recordings/next").status_code, 200)
+            control.assert_called_with("recording-next")
+            self.assertEqual(self.client.post("/recordings/previous").status_code, 200)
+            control.assert_called_with("recording-previous")
             self.assertEqual(self.client.post("/recordings/stop-play").status_code, 200)
+
+    def test_recording_loop_settings(self):
+        response = self.client.patch("/recordings/settings", json={"loop": "all"})
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(response.json["settings"], {"loop": "all"})
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["recordings"], {"loop": "all"})
+        snapshot = json.loads(state.SNAPSHOT.read_text())
+        self.assertEqual(snapshot["recordings"], {"loop": "all"})
+        for payload in ({"loop": True}, {"loop": 1}, {"loop": "sometimes"},
+                        {"shuffle": True}, {}):
+            self.assertEqual(self.client.patch("/recordings/settings",
+                                               json=payload).status_code, 400)
+
+        token = self.write_recording()
+        recordings.sync_recordings()
+        listing = self.client.get("/recordings")
+        self.assertEqual(listing.status_code, 200)
+        self.assertEqual(listing.json["settings"], {"loop": "all"})
+        self.assertEqual([item["id"] for item in listing.json["recordings"]], [token])
+        snapshot = json.loads(state.SNAPSHOT.read_text())
+        self.assertEqual(snapshot["recording_order"], [token])
+        self.assertEqual(snapshot["recording_items"],
+                         {token: {"selection_kind": "instrument", "selection_id": 1}})
+
+        with patch.object(app, "engine", side_effect=OSError("offline")):
+            self.assertEqual(self.client.post("/recordings/next").status_code, 503)
 
     def test_recording_at_three_hour_limit_can_be_indexed_and_exported(self):
         token = self.write_recording()
@@ -3405,7 +3437,8 @@ class HubTest(unittest.TestCase):
 
     def test_recording_catalogue_is_read_only_and_indexing_is_idempotent(self):
         token = self.write_recording(auto_record=True)
-        self.assertEqual(self.client.get("/recordings").json, {"recordings": []})
+        self.assertEqual(self.client.get("/recordings").json,
+                         {"recordings": [], "settings": {"loop": "off"}})
         recordings.sync_recordings()
         recordings.sync_recordings()
         indexed = self.client.get("/recordings").json["recordings"]
@@ -3426,7 +3459,8 @@ class HubTest(unittest.TestCase):
         with patch.object(recordings, "load", side_effect=removed):
             recordings.sync_recordings()
         self.assertFalse(path.exists())
-        self.assertEqual(self.client.get("/recordings").json, {"recordings": []})
+        self.assertEqual(self.client.get("/recordings").json,
+                         {"recordings": [], "settings": {"loop": "off"}})
 
     def test_canceled_render_cannot_complete_or_lose_running_files(self):
         with state.database(write=True) as db:
@@ -3491,6 +3525,15 @@ class TrackHelperTest(unittest.TestCase):
         self.assertEqual(tracks.display_name("song.MP4"), "song")
         self.assertEqual(tracks.display_name("no-extension"), "no-extension")
         self.assertEqual(tracks.display_name(""), "Track")
+
+
+class RecordingSettingsHelperTest(unittest.TestCase):
+    def test_settings_normalize(self):
+        self.assertEqual(recordings_settings.normalize({"loop": "one"}), {"loop": "one"})
+        self.assertEqual(recordings_settings.normalize({"loop": True}), {"loop": "all"})
+        self.assertEqual(recordings_settings.normalize({"loop": "sometimes"}),
+                         recordings_settings.defaults())
+        self.assertEqual(recordings_settings.normalize(None), recordings_settings.defaults())
 
 
 class AudioSleepHelperTest(unittest.TestCase):

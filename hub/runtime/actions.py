@@ -79,6 +79,10 @@ def update_track_settings(changes):
     return update_setting("tracks", lambda current: current | changes)
 
 
+def update_recording_settings(changes):
+    return update_setting("recordings", lambda current: current | changes)
+
+
 def set_track_loop(loop=None):
     if loop is None:
         modes = tracks.LOOP_MODES
@@ -101,7 +105,8 @@ def track_command(send, command, **arguments):
 
 
 def recording_command(send, command, **arguments):
-    if command in ("record-start", "record-play", "auto-record-save") and not state.sync_engine_state():
+    if command in ("record-start", "record-play", "auto-record-save",
+                   "recording-next", "recording-previous") and not state.sync_engine_state():
         raise ActionError(503, "The audio couldn’t be prepared. Try again.")
     return engine_action(send, command, "The recording couldn’t be controlled. Try again.", **arguments)
 

@@ -376,7 +376,21 @@ def create_app():
 
     @app.get("/recordings")
     def recordings_state():
-        return jsonify(recordings=recording_items())
+        with database() as db:
+            values = settings(db)
+        return jsonify(recordings=recording_items(), settings=values["recordings"])
+
+    @app.patch("/recordings/settings")
+    def recordings_settings():
+        payload = object_payload()
+        changes = {}
+        if "loop" in payload:
+            if payload["loop"] not in track_library.LOOP_MODES:
+                abort(400, INVALID_REQUEST)
+            changes["loop"] = payload["loop"]
+        if not changes:
+            abort(400, INVALID_REQUEST)
+        return jsonify(settings=actions.update_recording_settings(changes))
 
     @app.post("/recordings/start")
     def recordings_start():
@@ -412,6 +426,14 @@ def create_app():
         position = number(payload.get("position"), 0,
                           recording_library.MAX_RECORDING_SECONDS, "Recording position")
         return jsonify(recording_command("recording-seek", position=position, **playback_session(payload)))
+
+    @app.post("/recordings/next")
+    def recording_next():
+        return jsonify(recording_command("recording-next"))
+
+    @app.post("/recordings/previous")
+    def recording_previous():
+        return jsonify(recording_command("recording-previous"))
 
     @app.post("/recordings/auto-record/play")
     def recordings_auto_record_play():

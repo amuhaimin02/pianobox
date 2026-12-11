@@ -445,7 +445,18 @@ void RecordingPlayer::publish(std::unique_ptr<Playback> playback) {
 
 void RecordingPlayer::request_stop() {
     stop_requested_.store(true, std::memory_order_release);
+    restart_request_.store(-1, std::memory_order_release);
+    finish_pending_.store(false, std::memory_order_release);
     clear_marks();
+}
+
+void RecordingPlayer::request_restart(bool preserve_paused) {
+    clear_marks();
+    restart_request_.store(preserve_paused ? 1 : 0, std::memory_order_release);
+}
+
+bool RecordingPlayer::consume_finished() {
+    return finish_pending_.exchange(false, std::memory_order_acq_rel);
 }
 
 void RecordingPlayer::set_paused(bool paused) {
@@ -488,6 +499,7 @@ RecordingPlayer::Change RecordingPlayer::begin_block() {
         playing_.store(true, std::memory_order_release);
         paused_.store(false, std::memory_order_release);
         finished_.store(false, std::memory_order_release);
+        finish_pending_.store(false, std::memory_order_release);
         pause_request_.store(-1, std::memory_order_release);
         seek_request_.store(-1, std::memory_order_release);
         position_.store(0, std::memory_order_release);
@@ -501,6 +513,7 @@ RecordingPlayer::Change RecordingPlayer::begin_block() {
         playing_.store(false, std::memory_order_release);
         paused_.store(false, std::memory_order_release);
         finished_.store(false, std::memory_order_release);
+        finish_pending_.store(false, std::memory_order_release);
         pause_request_.store(-1, std::memory_order_release);
         seek_request_.store(-1, std::memory_order_release);
         cursor_ = 0;
@@ -517,8 +530,20 @@ RecordingPlayer::Change RecordingPlayer::begin_block() {
         index_ = static_cast<std::size_t>(event - buffer_->events.begin());
         position_.store(cursor_, std::memory_order_release);
     };
-    const auto requested = seek_request_.exchange(-1, std::memory_order_acq_rel);
+    const auto restart = restart_request_.exchange(-1, std::memory_order_acq_rel);
     bool repositioned = false;
+    if (restart >= 0) {
+        cursor_ = 0;
+        index_ = 0;
+        position_.store(0, std::memory_order_release);
+        finished_.store(false, std::memory_order_release);
+        finish_pending_.store(false, std::memory_order_release);
+        playing_.store(true, std::memory_order_release);
+        if (restart == 0)
+            pause_request_.store(0, std::memory_order_release);
+        repositioned = true;
+    }
+    const auto requested = seek_request_.exchange(-1, std::memory_order_acq_rel);
     if (requested >= 0) {
         seek_to(static_cast<std::uint64_t>(requested));
         repositioned = true;
@@ -552,6 +577,7 @@ RecordingPlayer::Change RecordingPlayer::begin_block() {
     if (!looping && cursor_ == buffer_->frames) {
         playing_.store(false, std::memory_order_release);
         finished_.store(true, std::memory_order_release);
+        finish_pending_.store(true, std::memory_order_release);
         return Change::Finished;
     }
     return Change::Repositioned;
@@ -593,6 +619,7 @@ void RecordingPlayer::end_block(unsigned frames) {
     if (!looping && index_ == buffer_->events.size() && cursor_ == buffer_->frames) {
         playing_.store(false, std::memory_order_release);
         finished_.store(true, std::memory_order_release);
+        finish_pending_.store(true, std::memory_order_release);
     }
 }
 

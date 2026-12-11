@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte'
-  import { Download, Mic, Pencil, Play, RotateCcw, Save, Scissors, Square, X } from '@lucide/svelte'
+  import { Download, Mic, Pencil, Play, Repeat1, Repeat2, RepeatOff, RotateCcw, Save, Scissors, Square, X } from '@lucide/svelte'
   import ConfirmButton from '../components/ConfirmButton.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
@@ -26,10 +26,10 @@
   } from '../state.svelte.ts'
   import { decodePeaks } from '../waveform'
   import type {
-    Instrument, Preset, Recording, RecordingDownload, RecordingPeaks,
+    Instrument, Preset, Recording, RecordingDownload, RecordingPeaks, RecordingSettings,
   } from '../types'
 
-  const data = createResource<{ recordings: Recording[] }>('/recordings')
+  const data = createResource<{ recordings: Recording[]; settings: RecordingSettings }>('/recordings')
   watchError(() => data.error)
   let query = $state('')
   const recordings = $derived(data.data?.recordings ?? [])
@@ -272,11 +272,31 @@
     if (!playing?.id) return
     void seek(Math.max(0, Math.min(playing.duration, position.position + delta)))
   }
-  function goToStart() {
-    if (playback?.id) void seek(0)
+  function prevRecording() {
+    void command('previous')
   }
-  function goToEnd() {
-    if (playback?.id) void seek(playback.duration)
+  function nextRecording() {
+    void command('next')
+  }
+  const loopMode = $derived(data.data?.settings.loop ?? 'off')
+  const currentIndex = $derived(playback?.id
+    ? recordings.findIndex(item => item.id === playback.id) : -1)
+  const prevNextDisabled = $derived(!hub.status?.available || !recordings.length
+    || commandBusy || recording || playback?.loading || playback?.id === 'auto_record')
+  const previousDisabled = $derived(prevNextDisabled || (currentIndex === 0
+    && loopMode !== 'all' && position.position <= 3))
+  const nextDisabled = $derived(prevNextDisabled || (loopMode === 'off'
+    && currentIndex >= 0 && currentIndex >= recordings.length - 1))
+  const previousLabel = $derived(position.position > 3 ? 'Restart recording' : 'Previous recording')
+  const recordingLoopModes = ['off', 'one', 'all'] as const
+  function cycleLoop() {
+    if (!data.data) return
+    const next = recordingLoopModes[(recordingLoopModes.indexOf(loopMode) + 1) % recordingLoopModes.length]
+    void saveSettings({ loop: next }).catch(problem)
+  }
+  async function saveSettings(changes: Partial<RecordingSettings>) {
+    await write('/recordings/settings', changes, 'PATCH')
+    await data.refresh()
   }
 
   function togglePlayback() {
@@ -470,8 +490,29 @@
 
       <PlaybackTransport label="Recording" playing={Boolean(playback?.playing && !playback.paused)}
                          playDisabled={playDisabled} seekDisabled={transportDisabled}
-                         ontoggle={togglePlayback} onstart={goToStart} onend={goToEnd}
+                         previousDisabled={previousDisabled} nextDisabled={nextDisabled}
+                         previousLabel={previousLabel} nextLabel="Next recording"
+                         ontoggle={togglePlayback} onprevious={prevRecording} onnext={nextRecording}
                          onseekBy={seekBy} />
+
+      <div class="recording-actions">
+        <button type="button" class="recording-loop" aria-pressed={loopMode !== 'off'}
+                disabled={!data.data}
+                title={'Recording loop is ' + loopMode + '. Activate to change.'}
+                aria-label={'Recording loop ' + loopMode + ', activate to change'}
+                onclick={cycleLoop}>
+          {#if loopMode === 'one'}
+            <Repeat1 class="button-icon" aria-hidden="true" />
+            One
+          {:else if loopMode === 'all'}
+            <Repeat2 class="button-icon" aria-hidden="true" />
+            All
+          {:else}
+            <RepeatOff class="button-icon" aria-hidden="true" />
+            Off
+          {/if}
+        </button>
+      </div>
 
       <hr class="recording-divider">
 
@@ -666,6 +707,13 @@
 .record-controls > :global(.icon-button) { width: 4.1rem; height: auto; min-height: 4.1rem; }
 .record-controls > :global(.icon-button.danger) { background: var(--surface-hover); }
 .recording-divider { height: 1px; background: var(--line); }
+.recording-actions { display: flex; align-items: center; gap: .5rem; }
+.recording-loop {
+  min-height: 2.75rem; padding-inline: .8rem;
+  background: transparent; color: var(--muted); white-space: nowrap;
+}
+.recording-loop:hover:not(:disabled) { background: var(--surface-hover); color: var(--ink); }
+.recording-loop[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-soft-ink); }
 .auto-record { display: grid; gap: .7rem; }
 .auto-record-heading { display: grid; gap: .15rem; }
 .auto-record-heading small { font-size: .84rem; line-height: 1.35; }

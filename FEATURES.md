@@ -104,7 +104,7 @@ volume**.
 
 A **cue** is a short confirmation sound. Cues cover sound switches, MIDI
 shortcuts, and selected Hub actions such as changing master or live play
-volume, transposing, calibrating, changing track loop or shuffle, Bluetooth
+volume, transposing, calibrating, changing track loop, recording loop, or shuffle, Bluetooth
 actions, and clearing stuck notes. Other source volumes (recording playback, track,
 metronome, and Bluetooth audio) change silently. Preset shortcuts use the info
 cue immediately and the resulting switch adds no second cue. Failed sound or
@@ -160,9 +160,18 @@ recording** stops and drops the take after confirmation.
 - The waveform shows MIDI note activity and supports pause-and-resume scrubbing.
   Pausing silences the take. Playback restores pedal and controller state when
   resuming or seeking, and retriggers notes held at the new position.
-  The transport offers play/pause, jumps to either end, and two-second skips.
-  Recorded notes capture the Live pitch changes. Takes that store original
-  keys preserve split routing in replay and audio export.
+  The transport plays or pauses, skips to the previous or next take in the
+  newest-first list, and skips two seconds back or forward. Previous restarts
+  the current take when more than three seconds have played. Recorded notes
+  capture the Live pitch changes. Takes that store original keys preserve
+  split routing in replay and audio export.
+- The player advances through the list. **Loop** is **Off**, **One**
+  (repeat the current take), or **All** (repeat the whole list), stored in
+  the recording settings; there is no shuffle. Manual Next at the last take
+  wraps only with Loop All, and Previous at the first take restarts it.
+  Auto-record previews are outside the list: previous/next are unavailable
+  during a preview, Loop One repeats the preview, and Loop All does not
+  advance from it.
 - **Trim** in the actions menu opens a waveform dialog. Mark a start and end at
   the playhead and preview the range as an A–B loop through the saved sound.
   Confirming creates a copy whose name ends in ` (trimmed)`, then `(trimmed) (1)`

@@ -15,6 +15,7 @@ from pathlib import Path
 from . import general as general_settings
 from . import pitch
 from . import power as power_settings
+from . import recordings_settings
 from . import setup as setup_settings
 from . import tracks as track_settings
 from . import velocity
@@ -27,7 +28,7 @@ LOG = logging.getLogger(__name__)
 
 ENGINE_SETTINGS = ("output", "midi_input", "selection", "volumes", "pitch",
                    "controls", "performance", "velocity", "metronome", "tracks",
-                   "power")
+                   "recordings", "power")
 
 STATE = Path(os.environ.get("PIANOBOX_STATE", "/var/lib/pianobox"))
 RUNTIME = Path(os.environ.get("PIANOBOX_RUNTIME", "/run/pianobox-engine"))
@@ -49,6 +50,7 @@ DEFAULTS = {
     "velocity": velocity.defaults(),
     "metronome": default_metronome(),
     "tracks": track_settings.defaults(),
+    "recordings": recordings_settings.defaults(),
     "power": power_settings.defaults(),
     "general": general_settings.defaults(),
     "setup": setup_settings.defaults(),
@@ -194,6 +196,7 @@ def initialize_revisions(db):
         "presets": ("split", "position"),
         "preset_slots": ("preset", "slot", "instrument", "gain_db", "octave_shift"),
         "tracks": ("file", "position", "created"),
+        "recordings": ("file", "selection_kind", "selection_id", "created"),
     }.items():
         for event in ("insert", "delete"):
             trigger(table, event, "engine", engine_update)
@@ -229,7 +232,8 @@ def initialize_revisions(db):
         "activity_sessions": ("tracking",),
     }
     setting_scopes = {
-        "summary": ("selection",), "tracks": ("tracks",), "metronome": ("metronome",),
+        "summary": ("selection",), "tracks": ("tracks",), "recordings": ("recordings",),
+        "metronome": ("metronome",),
         "devices": ("output", "midi_input", "performance"), "controls": ("controls",),
         "velocity": ("velocity",), "general": ("general",),
     }
@@ -302,6 +306,8 @@ def _normalize_setting(key, value):
         return normalize_metronome(value)
     if key == "tracks":
         return track_settings.normalize(value)
+    if key == "recordings":
+        return recordings_settings.normalize(value)
     if key == "power":
         return power_settings.normalize(value)
     if key == "general":
@@ -426,6 +432,13 @@ def engine_snapshot(db):
         row["id"]: {"file": row["file"]} for row in tracks
     }
     values["track_order"] = [row["id"] for row in tracks]
+    saved_recordings = recording_rows(db)
+    values["recording_items"] = {
+        row["id"]: {"selection_kind": row["selection_kind"] or "",
+                    "selection_id": row["selection_id"] or 0}
+        for row in saved_recordings
+    }
+    values["recording_order"] = [row["id"] for row in saved_recordings]
     return values
 
 

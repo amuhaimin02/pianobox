@@ -245,6 +245,7 @@ struct AudioSettings {
     float track_gain{1.0f};
     int track_loop{};  // 0 off, 1 current track, 2 whole list
     bool track_shuffle{false};
+    int recording_loop{};  // 0 off, 1 current recording, 2 whole list
     bool cues_enabled{true};
     bool velocity_enabled{false};
 };
@@ -517,7 +518,8 @@ private:
                before.metronome_beats != after.metronome_beats ||
                before.metronome_sound != after.metronome_sound ||
                before.track_loop != after.track_loop ||
-               before.track_shuffle != after.track_shuffle;
+               before.track_shuffle != after.track_shuffle ||
+               before.recording_loop != after.recording_loop;
     }
 
     void schedule_settings_cue(int sound) {
@@ -1184,7 +1186,10 @@ private:
             }
         }
         switch_if_ready();
-        if (recording_release.exchange(false, std::memory_order_acq_rel) || recording_player.finished())
+        // Loop One keeps the finished take's performance so the controller
+        // can restart it in place; every other finish releases it.
+        if (recording_release.exchange(false, std::memory_order_acq_rel) ||
+            (recording_player.finished() && settings_->recording_loop != 1))
             release_recording();
         const auto playback_change = recording_player.begin_block();
         // The controller publishes the performance before starting its MIDI buffer.

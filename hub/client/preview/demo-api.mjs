@@ -343,6 +343,7 @@ export function demoApi() {
   let recordingOffset = 0
   let recordingPaused = false
   let recordingMarks = { a: null, b: null }
+  const recordingSettings = { loop: 'off' }
   let nextId = 100
   const gainJobs = new Map()
   const downloadJobs = new Map()
@@ -636,14 +637,70 @@ export function demoApi() {
     return snapshot
   }
 
+  function startDemoRecording(id) {
+    const item = recordings.find(take => take.id === id)
+    if (!item) return false
+    recordingPlayback = { id: item.id, session: String(++playbackSession), duration: item.duration, error: '', loading: false }
+    recordingOffset = 0
+    recordingAt = now()
+    recordingPaused = false
+    recordingMarks = { a: null, b: null }
+    return true
+  }
+
+  function demoRecordingTarget(direction, current) {
+    const index = recordings.findIndex(item => item.id === current)
+    let next = (index < 0 ? (direction > 0 ? -1 : 0) : index) + direction
+    if (next < 0) {
+      if (recordingSettings.loop !== 'all')
+        return direction < 0 && current && recordings.some(item => item.id === current) ? current : null
+      next = recordings.length - 1
+    } else if (next >= recordings.length) {
+      if (recordingSettings.loop !== 'all')
+        return recordingSettings.loop === 'one' && recordings.length === 1 ? current || null : null
+      next = 0
+    }
+    return recordings[next]?.id ?? null
+  }
+
   function playbackSnapshot() {
     if (!recordingPlayback) return undefined
     const elapsed = recordingPaused ? 0 : now() - recordingAt
-    let position = Math.min(recordingPlayback.duration, Math.max(0, recordingOffset + elapsed))
+    let position = Math.max(0, recordingOffset + elapsed)
     const { a, b } = recordingMarks
     if (a !== null && b !== null && b > a && position >= b) {
       position = a + (position - a) % (b - a)
+      return {
+        ...recordingPlayback, position, paused: recordingPaused, ...recordingMarks,
+        playing: position < recordingPlayback.duration && !recordingPaused,
+        finished: position >= recordingPlayback.duration,
+      }
     }
+    if (!recordingPaused) {
+      let guard = 0
+      while (position >= recordingPlayback.duration && recordingPlayback.duration > 0 && guard++ < 100) {
+        if (recordingSettings.loop === 'one') {
+          position %= recordingPlayback.duration
+          break
+        }
+        if (recordingPlayback.id === 'auto_record') break
+        const index = recordings.findIndex(item => item.id === recordingPlayback.id)
+        let next = index + 1
+        if (next >= recordings.length) {
+          if (recordingSettings.loop !== 'all') break
+          next = 0
+        }
+        const item = recordings[next]
+        if (!item) break
+        const over = position - recordingPlayback.duration
+        recordingPlayback = { id: item.id, session: String(++playbackSession), duration: item.duration, error: '', loading: false }
+        recordingOffset = over
+        recordingAt = now()
+        recordingMarks = { a: null, b: null }
+        position = over
+      }
+    }
+    position = Math.min(position, recordingPlayback.duration)
     return {
       ...recordingPlayback, position, paused: recordingPaused, ...recordingMarks,
       playing: position < recordingPlayback.duration && !recordingPaused,
@@ -727,7 +784,7 @@ export function demoApi() {
       const item = tracks.find(entry => entry.id === peak[1])
       return item ? waveform(item) : { peaks: '', per_second: 20 }
     }
-    if (path === '/recordings') return { recordings }
+    if (path === '/recordings') return { recordings, settings: recordingSettings }
     const recordingPeak = path.match(/^\/recordings\/([^/]+)\/peaks$/)
     if (recordingPeak) {
       const item = recordingPeak[1] === 'auto-record'
@@ -875,6 +932,23 @@ export function demoApi() {
       recordingPaused = false
       recordingOffset = 0
       recordingMarks = { a: null, b: null }
+    } else if (action === 'settings' && method === 'PATCH') {
+      if (data.loop) recordingSettings.loop = data.loop
+      return { ok: true, settings: recordingSettings }
+    } else if (action === 'next' || action === 'previous') {
+      const direction = action === 'next' ? 1 : -1
+      if (recordingPlayback?.id === 'auto_record')
+        throw new Error(direction > 0 ? 'No next recording.' : 'No previous recording.')
+      const snap = playbackSnapshot()
+      if (direction < 0 && snap?.id && snap.position > 3) {
+        recordingOffset = 0
+        recordingAt = now()
+        recordingMarks = { a: null, b: null }
+      } else {
+        const target = demoRecordingTarget(direction, snap?.id)
+        if (!target || !startDemoRecording(target))
+          throw new Error(direction > 0 ? 'No next recording.' : 'No previous recording.')
+      }
     } else if (action === 'marks') {
       recordingMarks = { a: data.a ?? null, b: data.b ?? null }
     } else if (action === 'pause') {
