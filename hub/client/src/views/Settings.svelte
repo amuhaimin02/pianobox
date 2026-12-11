@@ -1,9 +1,9 @@
 <script lang="ts">
-  import { ChevronRight, Keyboard, Monitor, Server, SlidersHorizontal, Volume2, WandSparkles } from '@lucide/svelte'
+  import { ChevronRight, Keyboard, PanelsTopLeft, Server, SlidersHorizontal, Volume2, WandSparkles } from '@lucide/svelte'
   import { link } from '../router.svelte.ts'
 
   const links = [
-    { id: 'general', title: 'General', icon: Monitor, description: 'Theme, Home display, and confirmation sounds' },
+    { id: 'general', title: 'General', icon: PanelsTopLeft, description: 'Theme, Home display, and confirmation sounds' },
     { id: 'devices', title: 'Devices', icon: Volume2, description: 'Audio output, MIDI input, and performance' },
     { id: 'controls', title: 'Controls', icon: Keyboard, description: 'Keyboard and pedal shortcuts' },
     { id: 'calibration', title: 'Calibration', icon: SlidersHorizontal, description: 'Key response' },

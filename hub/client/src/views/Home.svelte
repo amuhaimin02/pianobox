@@ -85,7 +85,7 @@
   const bluetoothActive = $derived(bluetoothDevices.length > 0)
   const bluetoothName = $derived(bluetoothDevices.length
     ? bluetoothDevices.map(device => device.name).join(', ')
-    : bluetooth.data?.available === false || bluetooth.error ? 'Bluetooth unavailable' : 'Bluetooth off')
+    : bluetooth.data?.available === false || bluetooth.error ? 'Unavailable' : 'Bluetooth off')
   let previousStreaming = hub.status?.bluetooth?.streaming
   $effect(() => {
     const value = hub.status?.bluetooth?.streaming
@@ -115,6 +115,9 @@
   $effect(() => {
     const value = chord
     untrack(() => {
+      // Held notes forming no recognized chord neither replace the display
+      // nor interrupt a fade-out already running.
+      if (value.kind === 'unrecognized') return
       if (value.kind === 'chord') {
         clearChordFade()
         chordFading = false
@@ -159,7 +162,7 @@
     {#if displayKeyboard || displayChords}
       <div class="keybed">
         {#if displayChords}
-          <div class="chord" role="status" aria-live="polite" aria-atomic="true"
+          <div class="chord" class:chord-only={!displayKeyboard} role="status" aria-live="polite" aria-atomic="true"
                style:--chord-fade={chordFadeMs + 'ms'}>
             {#if displayedChord.kind === 'chord'}
               {#key chordRevision}
@@ -238,6 +241,7 @@
   background: var(--black); color: var(--on-black);
 }
 .chord { padding: .05rem .15rem .65rem; }
+.chord.chord-only { padding-bottom: 0; }
 .chord-reading {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start;
   gap: .05rem .5rem; min-width: 0;
@@ -245,7 +249,7 @@
 }
 .chord-reading.fading { opacity: 0; }
 .chord-symbol {
-  min-width: 0; color: var(--on-black); font-size: 1.53rem;
+  min-width: 0; color: var(--on-black); font-size: 1.8rem;
   font-weight: var(--weight-bold); letter-spacing: normal; line-height: 1.2; overflow-wrap: anywhere;
 }
 .chord-symbol.idle { color: var(--on-black-muted); }

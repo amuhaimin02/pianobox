@@ -339,7 +339,7 @@
         <DialogActions>
           <button class="primary" disabled={busy}>
             <Save class="button-icon" aria-hidden="true" />
-            Save
+            Save track
           </button>
         </DialogActions>
       </form>

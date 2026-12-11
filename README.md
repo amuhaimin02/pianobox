@@ -90,7 +90,7 @@ PianoBox starts with an empty instrument list. To add a sound after setup, go
 to **Live play → Samples → Add sample archive**. Upload a ZIP, RAR, 7z, or TAR
 archive (such as `.tar.gz` or `.tar.xz`) containing the SFZ files and their
 audio samples, or paste a direct download link. Once it’s imported, choose an SFZ file from the archive and select
-**Add instrument**. To balance a sound automatically, select **Suggest** beside
+**Save instrument**. To balance a sound automatically, select **Suggest** beside
 the pre-gain slider; PianoBox measures the sound and applies the correction.
 
 | Library | Sound | Size | Licence |

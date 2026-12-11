@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
-  import { Plus, Save } from '@lucide/svelte'
+  import { Save } from '@lucide/svelte'
   import DialogActions from './DialogActions.svelte'
   import GainSlider from './GainSlider.svelte'
   import Modal from './Modal.svelte'
@@ -143,7 +143,7 @@
   })
 
   async function save() {
-    if (!name.trim() || !sampleReady) return
+    if (!name.trim() || !sampleReady || suggesting) return
     busy = true
     try {
       await write(instrument ? '/instruments/' + instrument.id : '/instruments',
@@ -210,9 +210,9 @@
         applies the correction.</p>
       <OctaveShift value={octaveShift} disabled={busy} onchange={value => octaveShift = value} />
       <DialogActions>
-        <button class="primary" disabled={busy || !name.trim() || !sampleReady}>
-          {#if editing}<Save class="button-icon" aria-hidden="true" />{:else}<Plus class="button-icon" aria-hidden="true" />{/if}
-          {editing ? 'Save' : 'Add instrument'}
+        <button class="primary" disabled={busy || suggesting || !name.trim() || !sampleReady}>
+          <Save class="button-icon" aria-hidden="true" />
+          Save instrument
         </button>
       </DialogActions>
     </form>

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { untrack } from 'svelte'
-  import { Plus, Save } from '@lucide/svelte'
+  import { Save } from '@lucide/svelte'
   import DialogActions from './DialogActions.svelte'
   import GainSlider from './GainSlider.svelte'
   import Modal from './Modal.svelte'
@@ -125,8 +125,8 @@
     <SplitPointField bind:split disabled={busy} />
     <DialogActions>
       <button class="primary" disabled={busy || !fields.upper1?.instrument}>
-        {#if editing}<Save class="button-icon" aria-hidden="true" />{:else}<Plus class="button-icon" aria-hidden="true" />{/if}
-        {editing ? 'Save' : 'Add preset'}
+        <Save class="button-icon" aria-hidden="true" />
+        Save preset
       </button>
     </DialogActions>
   </form>

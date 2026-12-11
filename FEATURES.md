@@ -46,8 +46,10 @@ database, a database without that state shows the guide once.
 **Home** shows the active instrument or preset by name and a status dot for
 audio readiness. **Change sound** opens Live play. An 88-key keyboard shows
 held physical notes. Chord recognition shows inversions, extended chords, and
-an alternate reading when available. The last chord briefly fades when there
-is no longer a recognized chord and respects reduced-motion preferences.
+an alternate reading when available. Recognized chords appear immediately.
+Releasing the notes fades the last chord out; held notes that form no
+recognized chord leave the display unchanged and do not interrupt that
+fade-out. Fades respect reduced-motion preferences.
 
 Home tiles show metronome tempo, track and recording counts or playback time,
 connected Bluetooth devices, and today's practice time. The Recordings tile
