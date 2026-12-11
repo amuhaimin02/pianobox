@@ -441,6 +441,7 @@ services_stopped=no
 release=''
 avahi=/etc/avahi/services/pianobox.service
 old_avahi=/etc/avahi/services/pianobox-v1.service
+avahi_config=/etc/avahi/avahi-daemon.conf
 polkit_rule=/etc/polkit-1/rules.d/50-pianobox.rules
 bluealsa_dropin=/etc/systemd/system/bluealsa.service.d/pianobox.conf
 alsa_config=/etc/alsa/conf.d/90-pianobox-bt.conf
@@ -503,6 +504,11 @@ rollback() {
       install -m 0644 -- "$backup/avahi-v1" "$old_avahi"
     else
       rm -f -- "$old_avahi"
+    fi
+    if [[ -f $backup/avahi-daemon.conf ]]; then
+      install -m 0644 -- "$backup/avahi-daemon.conf" "$avahi_config"
+    else
+      rm -f -- "$avahi_config"
     fi
     if [[ -f $backup/install.conf ]]; then
       install -D -m 0644 -- "$backup/install.conf" "$install_config"
@@ -572,6 +578,7 @@ for unit in "${all_units[@]}"; do
 done
 if [[ -f $avahi ]]; then cp -- "$avahi" "$backup/avahi"; fi
 if [[ -f $old_avahi ]]; then cp -- "$old_avahi" "$backup/avahi-v1"; fi
+if [[ -f $avahi_config ]]; then cp -- "$avahi_config" "$backup/avahi-daemon.conf"; fi
 if [[ -f $install_config ]]; then cp -- "$install_config" "$backup/install.conf"; fi
 if [[ -f $pin_file ]]; then cp -- "$pin_file" "$backup/pin"; fi
 if [[ -f $polkit_rule ]]; then cp -- "$polkit_rule" "$backup/pianobox-polkit.rules"; fi
@@ -612,6 +619,15 @@ if (( mdns_enabled )); then
   install -D -m 0644 -- "$project/deploy/pianobox-avahi.xml" "$avahi"
   sed -i "s|<port>[0-9]\+</port>|<port>$port</port>|" "$avahi"
   rm -f -- "$old_avahi"
+  # Publish over IPv4 only. Clients prefer the AAAA record when both exist,
+  # and a stale IPv6 address makes <hostname>.local fail intermittently.
+  if [[ -f $avahi_config ]]; then
+    if grep -qE '^[#[:space:]]*use-ipv6=' "$avahi_config"; then
+      sed -i -E 's|^[#[:space:]]*use-ipv6=.*|use-ipv6=no|' "$avahi_config"
+    else
+      sed -i '/^use-ipv4=/a use-ipv6=no' "$avahi_config"
+    fi
+  fi
 else
   rm -f -- "$avahi" "$old_avahi"
 fi
