@@ -18,7 +18,8 @@ from . import audio_sleep, bluetooth
 from .performance import parse_hw_params, recommend, resolve
 from .state import RELEASE, RUNTIME, SNAPSHOT, STATE, atomic_json, engine as engine_command
 
-JACK = "pianobox"
+# The native probe sets a unique name so it can run beside the live service.
+JACK = os.environ.get("PIANOBOX_JACK_SERVER", "pianobox")
 ALSA_DEVICE = re.compile(r"^card \d+: (\S+) \[(.+?)\], device (\d+): (.+)$")
 RUNNING = True
 RECOMMENDATIONS = {}

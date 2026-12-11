@@ -80,7 +80,9 @@ iterate.argtypes = [ctypes.c_void_p, ctypes.c_int]
 iterate.restype = ctypes.c_int
 
 
-def wait(check, timeout=8):
+# The bridge refreshes adapter/advertisement state every 5s while advertising,
+# and a switch takes two cycles (unregister, then register).
+def wait(check, timeout=20):
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         while iterate(None, 0):

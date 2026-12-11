@@ -4,6 +4,8 @@ import io
 import json
 import math
 import os
+import select
+import shutil
 import struct
 import subprocess
 import tempfile
@@ -12,6 +14,10 @@ import wave
 from pathlib import Path
 
 import ble_midi_probe
+
+# A dedicated server name keeps the probe's clients from resolving to the
+# live service's server (or a stale registry entry for it) on a deployed box.
+PROBE_JACK_SERVER = "pianobox-probe"
 
 
 def long_sample(seconds=7):
@@ -316,12 +322,31 @@ def exercise_recording_transport(state, send):
     other_path.unlink()
 
 
+def preflight():
+    release = Path(os.environ.get("PIANOBOX_RELEASE", "/opt/pianobox/current"))
+    problems = []
+    if not (release / "bin/pianobox-engine").is_file():
+        problems.append(f"no engine binary under {release} "
+                        "(build a release or set PIANOBOX_RELEASE to one)")
+    if not (release / "assets/metronomes").is_dir():
+        problems.append(f"no extracted metronome samples under {release}/assets "
+                        "(extract assets/Metronomes.zip there, as install.sh does)")
+    for tool in ("g++", "pkg-config", "dbus-daemon"):
+        if not shutil.which(tool):
+            problems.append(f"{tool} not found on PATH")
+    if problems:
+        raise SystemExit("native probe prerequisites missing:\n- " + "\n- ".join(problems))
+
+
 def main():
+    preflight()
     with tempfile.TemporaryDirectory(prefix="pianobox-probe-") as folder, \
          ble_midi_probe.fake_bluez() as (bus_address, bluez, bus):
         root = Path(folder)
         os.environ.update(PIANOBOX_STATE=str(root), PIANOBOX_RUNTIME=str(root / "r"),
-                          PIANOBOX_TEST_DUMMY="1", JACK_DEFAULT_SERVER="pianobox",
+                          PIANOBOX_TEST_DUMMY="1", PIANOBOX_JACK_SERVER=PROBE_JACK_SERVER,
+                          JACK_DEFAULT_SERVER=PROBE_JACK_SERVER,
+                          XDG_RUNTIME_DIR=str(root / "r"),
                           DBUS_SYSTEM_BUS_ADDRESS=bus_address)
         from runtime import controls, engine_service, library as sample_library, metronome, recordings, state
         from test_hub import sample
@@ -384,9 +409,23 @@ def main():
             probe = None
             try:
                 until(lambda: state.engine("status")["active"] == 1)
-                probe = subprocess.Popen([binary], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
-                                         text=True, stderr=log)
-                assert probe.stdout.readline().strip() == "ready"
+                # jackd/engine may still be settling when the instrument first
+                # reports active, so retry instead of failing on one attempt.
+                probe = None
+                deadline = time.monotonic() + 15
+                while probe is None:
+                    candidate = subprocess.Popen([binary], stdin=subprocess.PIPE,
+                                                 stdout=subprocess.PIPE, text=True, stderr=log)
+                    readable, _, _ = select.select([candidate.stdout], [], [],
+                                                   max(0, deadline - time.monotonic()))
+                    if readable and candidate.stdout.readline().strip() == "ready":
+                        probe = candidate
+                    else:
+                        candidate.kill()
+                        candidate.wait(timeout=5)
+                        if time.monotonic() >= deadline:
+                            raise AssertionError("jack_probe did not become ready within 15s")
+                        time.sleep(0.25)
                 until(lambda: bool(state.engine("status")["midi_input"]))
 
                 def send(line):
