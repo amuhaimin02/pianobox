@@ -220,6 +220,17 @@ mdns_host_name() {
   printf '%s' "$name"
 }
 
+# Set a key in avahi-daemon.conf, inserting it after an anchor key from the
+# same section when the key is absent.
+set_avahi_setting() {
+  local file=$1 key=$2 value=$3 anchor=$4
+  if grep -qE "^[#[:space:]]*$key=" "$file"; then
+    sed -i -E "s|^[#[:space:]]*$key=.*|$key=$value|" "$file"
+  else
+    sed -i "/^$anchor=/a $key=$value" "$file"
+  fi
+}
+
 print_addresses() {
   local port=$1 mdns=$2 local_name system_name address suffix
   if (( port == 80 )); then suffix=''; else suffix=":$port"; fi
@@ -621,12 +632,11 @@ if (( mdns_enabled )); then
   rm -f -- "$old_avahi"
   # Publish over IPv4 only. Clients prefer the AAAA record when both exist,
   # and a stale IPv6 address makes <hostname>.local fail intermittently.
+  # use-ipv6=no alone is not enough: Avahi would still publish AAAA records
+  # over IPv4 unless publish-aaaa-on-ipv4 is also disabled.
   if [[ -f $avahi_config ]]; then
-    if grep -qE '^[#[:space:]]*use-ipv6=' "$avahi_config"; then
-      sed -i -E 's|^[#[:space:]]*use-ipv6=.*|use-ipv6=no|' "$avahi_config"
-    else
-      sed -i '/^use-ipv4=/a use-ipv6=no' "$avahi_config"
-    fi
+    set_avahi_setting "$avahi_config" use-ipv6 no use-ipv4
+    set_avahi_setting "$avahi_config" publish-aaaa-on-ipv4 no publish-hinfo
   fi
 else
   rm -f -- "$avahi" "$old_avahi"

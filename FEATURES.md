@@ -441,9 +441,10 @@ an Avahi update) — not editing the unit, which grants only
 box and runs the installer there; the same flags are passed through. It does
 not assume the box is called `pianobox` or reachable as `<name>.local`. With
 mDNS on, the installer publishes the box's hostname as `http://<hostname>.local`
-over IPv4 only (Avahi `use-ipv6=no`, so clients do not stick to a stale IPv6
-address) and prints the name Avahi is actually publishing, which can differ from the
-hostname until Avahi restarts; it also prints the LAN address to use instead.
+over IPv4 only (Avahi `use-ipv6=no` and `publish-aaaa-on-ipv4=no`, so clients
+do not stick to a stale IPv6 address) and prints the name Avahi is actually
+publishing, which can differ from the hostname until Avahi restarts; it also
+prints the LAN address to use instead.
 
 On a fresh install only, the installer sets and saves the default non-HDMI
 output's ALSA Master playback volume at 100% when the card exposes that
