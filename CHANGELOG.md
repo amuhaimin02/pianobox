@@ -1,13 +1,23 @@
-## [Unreleased]
+## [0.3.0]
 
 ### Added
 
+- Sound preview in the sample, instrument, and saved-sound pickers: a play button on each row plays a short phrase through that sound without changing the current selection, and pressing it again stops the preview. In the preset editor, it previews the instrument picked for that slot on its own.
+- Keep screen on, in Settings → General → Power management, keeps the screen awake while the Hub tab is visible. It applies only to the current browser on this device.
+- Recording loop is now Off, One (repeat the current take), or All (repeat the whole list). The recording transport also has Previous and Next buttons to move between takes; Previous restarts the current take when more than three seconds have played.
 - More assignable shortcuts: previous metronome click sound, octave shift steps, resets for metronome tempo, beats, click sound, and octave shift, go to start/end of a recording, and Bluetooth rewind and fast forward.
 
 ### Changed
 
-- The shortcut list no longer shows a category for each action; each item shows only its name. Several shortcut names were renamed to stay unambiguous without the category, and volume and click-sound shortcut identifiers now follow the plus/minus naming used by the other stepped actions.
+- Sleep audio moved from Settings → Devices to Settings → General → Power management.
+- Recording names and dates now include the year, use dashes, and show 12-hour times, for example `Auto-record - Dec 8, 2026 - 3:45 PM`.
+- Link downloads for tracks and sample archives now explain that the link must point directly to a file, not a web page.
+- The shortcut list no longer shows a category for each action; each item shows only its name. Several shortcut names were renamed to stay unambiguous without the category, and the volume and click-sound actions now use the same plus/minus names as the other stepped actions.
 - Existing shortcut assignments for the renamed volume and click-sound actions are not carried over.
+
+### Fixed
+
+- Fixed the `.local` Hub address sticking to a stale address, so the Hub stays reachable at its `.local` name after network changes.
 
 ## [0.2.0]
 
