@@ -549,6 +549,27 @@ class HubTest(unittest.TestCase):
         self.assertEqual(response.status_code, 201)
         self.assertEqual(self.client.get("/instruments").json["instruments"][0]["name"], "tone")
 
+    def test_create_instrument_saves_gain(self):
+        token = self.import_file(two_instrument_package())
+        response = self.client.post("/instruments", json={
+            "library": token, "path": "a.sfz", "name": "First", "gain_db": -7.5,
+        })
+        self.assertEqual(response.status_code, 201, response.get_data(as_text=True))
+        with state.database() as db:
+            row = db.execute("SELECT gain_db FROM instruments WHERE id=?",
+                             (response.json["id"],)).fetchone()
+        self.assertEqual(row["gain_db"], -7.5)
+        invalid = self.client.post("/instruments", json={
+            "library": token, "path": "b.sfz", "gain_db": 21,
+        })
+        self.assertEqual(invalid.status_code, 400)
+        defaulted = self.client.post("/instruments", json={"library": token, "path": "b.sfz"})
+        self.assertEqual(defaulted.status_code, 201, defaulted.get_data(as_text=True))
+        with state.database() as db:
+            row = db.execute("SELECT gain_db FROM instruments WHERE id=?",
+                             (defaulted.json["id"],)).fetchone()
+        self.assertEqual(row["gain_db"], 0)
+
     def test_instrument_sample_can_change(self):
         token = self.import_file(two_instrument_package())
         item = self.add_instrument(token, "a.sfz", "First")

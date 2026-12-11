@@ -1048,9 +1048,10 @@ def create_app():
             if not 1 <= len(name) <= 120:
                 abort(400, ERROR_MESSAGES["instrument-name"])
             shift = octave_shift(payload.get("octave_shift", 0))
-            cursor = db.execute("INSERT INTO instruments (library,path,name,octave_shift,position) "
-                                "VALUES (?,?,?,?,(SELECT coalesce(max(position),0)+1 FROM instruments))",
-                                (library, path, name, shift))
+            gain_db = number(payload.get("gain_db", 0), GAIN_MIN_DB, GAIN_MAX_DB, "Pre-gain")
+            cursor = db.execute("INSERT INTO instruments (library,path,name,gain_db,octave_shift,position) "
+                                "VALUES (?,?,?,?,?,(SELECT coalesce(max(position),0)+1 FROM instruments))",
+                                (library, path, name, gain_db, shift))
             instrument = cursor.lastrowid
             values = settings(db)
             if not values["selection"]["id"]:
