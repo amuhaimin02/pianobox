@@ -223,6 +223,14 @@ def seek_recording(delta):
     _engine("recording-seek", position=target)
 
 
+def jump_recording(end=False):
+    playback = state.engine_status().get("recording_playback") or {}
+    if not playback.get("id"):
+        _cue("error")
+        return
+    _engine("recording-seek", position=playback.get("duration") or 0 if end else 0)
+
+
 def save_auto_record():
     try:
         actions.save_auto_record(state.engine)
@@ -304,8 +312,14 @@ def execute(event):
         _, changed = metronome.adjust_beats(amount)
         if not changed:
             _cue("error")
+    elif effect == "metronome_tempo_reset":
+        metronome.reset_tempo()
+    elif effect == "metronome_beats_reset":
+        metronome.reset_beats()
     elif effect == "metronome_sound":
-        metronome.next_sound()
+        metronome.change_sound(amount)
+    elif effect == "metronome_sound_reset":
+        metronome.reset_sound()
     elif effect == "preset":
         select_preset(event.get("preset"))
     elif effect == "preset_next":
@@ -318,6 +332,12 @@ def execute(event):
             _cue("error")
     elif effect == "transpose_reset":
         pitch.reset()
+    elif effect == "octave_shift":
+        _, changed = pitch.adjust_octave(amount)
+        if not changed:
+            _cue("error")
+    elif effect == "octave_shift_reset":
+        pitch.reset_octave()
     elif effect == "track_play_pause":
         toggle_track()
     elif effect == "track_stop":
@@ -352,6 +372,10 @@ def execute(event):
         stop_recording_playback()
     elif effect == "recording_seek":
         seek_recording(amount)
+    elif effect == "recording_jump_to_start":
+        jump_recording()
+    elif effect == "recording_jump_to_end":
+        jump_recording(end=True)
     elif effect == "auto_record_play":
         _engine("auto-record-play")
     elif effect == "auto_record_save":
@@ -368,6 +392,10 @@ def execute(event):
         bluetooth_media("next")
     elif effect == "bluetooth_previous":
         bluetooth_media("previous")
+    elif effect == "bluetooth_rewind":
+        bluetooth_media("rewind")
+    elif effect == "bluetooth_fast_forward":
+        bluetooth_media("fast-forward")
     elif effect == "panic":
         panic()
 

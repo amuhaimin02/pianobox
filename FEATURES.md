@@ -263,11 +263,14 @@ exports use the current setting. Auto-calibrate and MIDI exports use the
 original velocities.
 
 Shortcut actions cover master and source volume, metronome on/off, tap tempo,
-tempo steps, beats and the next click sound, presets 1–8 and next/previous, transpose
-steps and reset, track transport (including previous/next)/speed/loop/shuffle/repeat, recording transport and
-Auto-record, Bluetooth power/pairing and Bluetooth playback (play or pause,
-next, previous), and clear stuck notes (MIDI panic). Positive and negative
-steps are separately assignable.
+tempo, beats, and click sound steps with resets to their defaults, presets 1–8
+and next/previous, transpose and octave shift steps and resets, track transport
+(including previous/next)/speed and its reset/loop/shuffle/repeat, recording
+transport (including go to start/end) and Auto-record, Bluetooth
+power/pairing and Bluetooth playback (play or pause, next, previous, rewind,
+fast forward), and clear stuck notes (MIDI panic). Positive and negative
+steps are separately assignable. The shortcut list is flat: each action shows
+only its name.
 
 At audio startup, PianoBox queries the output device's buffer limits without
 starting a test playback stream before JACK.

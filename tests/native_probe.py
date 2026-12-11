@@ -415,7 +415,7 @@ def main():
                         "actions": {action["id"]: [] for action in controls.ACTIONS},
                         "pedal_functions": {"64": "sustain", "66": "sostenuto", "67": "una_corda"},
                     }
-                    values["controls"]["actions"]["master_volume_up"] = [
+                    values["controls"]["actions"]["master_volume_plus_5"] = [
                         {"kind": "key", "value": 60}, {"kind": "pedal", "value": 64}]
                     state.save_settings(db, values)
                 assert state.engine("play", kind="instrument", id=6)["ok"]
@@ -428,7 +428,7 @@ def main():
                 assert int(send("peak")) > 150, "the hotkey key did not play on the instrument"
                 send("903c64")
                 events = until(lambda: state.engine("controls")["controls"])
-                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_up"]["code"] for event in events), \
+                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_plus_5"]["code"] for event in events), \
                     f"the action key did not produce a control event: {events}"
                 send("803c00")
                 send("806c00")
@@ -443,7 +443,7 @@ def main():
                 state.engine("controls", reset=True)
                 send("b0407f")
                 events = until(lambda: state.engine("controls")["controls"])
-                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_up"]["code"] for event in events), \
+                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_plus_5"]["code"] for event in events), \
                     f"the pedal action did not produce a control event: {events}"
                 send("b04000")
 
@@ -453,7 +453,7 @@ def main():
                 send("peak")
                 send("903c64")
                 events = until(lambda: state.engine("controls")["controls"])
-                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_up"]["code"] for event in events), \
+                assert any(event["code"] == controls.ACTION_BY_ID["master_volume_plus_5"]["code"] for event in events), \
                     f"the pedal hotkey did not produce a control event: {events}"
                 time.sleep(0.4)
                 send("peak")

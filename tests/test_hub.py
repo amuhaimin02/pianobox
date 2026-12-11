@@ -1313,10 +1313,12 @@ class HubTest(unittest.TestCase):
     def test_control_service_bluetooth_media_shortcuts(self):
         with patch.object(control_service.bluetooth, "media_control") as control, \
                 patch.object(control_service, "_cue") as cue:
-            for identifier in ("bluetooth_play_pause", "bluetooth_next", "bluetooth_previous"):
+            for identifier in ("bluetooth_play_pause", "bluetooth_next", "bluetooth_previous",
+                               "bluetooth_rewind", "bluetooth_fast_forward"):
                 control_service.execute({"code": controls.ACTION_BY_ID[identifier]["code"]})
         self.assertEqual(control.call_args_list,
-                         [call("play-pause"), call("next"), call("previous")])
+                         [call("play-pause"), call("next"), call("previous"),
+                          call("rewind"), call("fast-forward")])
         cue.assert_not_called()
         with patch.object(control_service.bluetooth, "media_control",
                           side_effect=bluetooth.BluetoothError("No media player.")), \
@@ -1328,13 +1330,14 @@ class HubTest(unittest.TestCase):
     def test_controls_expose_defaults_and_pedals(self):
         data = self.client.get("/settings/controls").json
         self.assertEqual([item["id"] for item in data["actions"]], [item["id"] for item in controls.ACTIONS])
+        self.assertTrue(all("group" not in item for item in data["actions"]))
         self.assertEqual({item["cc"] for item in data["pedals"]}, {64, 66, 67})
         self.assertEqual(dict(data["functions"]), dict(controls.PEDAL_FUNCTIONS))
         self.assertEqual(data["controls"], controls.default_controls())
         codes = [action["code"] for action in controls.ACTIONS]
         self.assertEqual(len(codes), len(set(codes)))
         self.assertLessEqual(len(controls.ACTIONS), 128)
-        self.assertEqual(len(controls.ACTIONS), 69)
+        self.assertEqual(len(controls.ACTIONS), 80)
         with state.database() as db:
             values = state.settings(db)
         self.assertEqual(values["controls"], controls.default_controls())
@@ -1346,6 +1349,10 @@ class HubTest(unittest.TestCase):
             self.assertEqual(controls.immediate_cue(effect), "info")
         self.assertEqual(controls.immediate_cue("master_volume"), "none")
         self.assertEqual(controls.immediate_cue("metronome_toggle"), "none")
+        self.assertEqual(controls.immediate_cue("metronome_tempo_reset"), "none")
+        self.assertEqual(controls.immediate_cue("octave_shift"), "none")
+        self.assertEqual(controls.immediate_cue("octave_shift_reset"), "none")
+        self.assertEqual(controls.immediate_cue("bluetooth_rewind"), "none")
         self.assertEqual(controls.immediate_cue("recording_toggle"), "info")
 
     def test_controls_catalog_uses_signed_intervals(self):
@@ -1364,12 +1371,46 @@ class HubTest(unittest.TestCase):
             "Metronome tempo +2 BPM", "Metronome tempo -2 BPM",
             "Metronome tempo +5 BPM", "Metronome tempo -5 BPM",
         ])
-        self.assertTrue(all(not identifier.startswith(
-            ("track_volume_plus_", "track_volume_minus_"))
-            for identifier in ids))
-        self.assertEqual(labels(("track_volume_up", "track_volume_down")), [
+        self.assertEqual(labels(("track_volume_plus_5", "track_volume_minus_5")), [
             "Track volume +5%", "Track volume -5%",
         ])
+        self.assertEqual(labels(("master_volume_plus_5", "master_volume_minus_5")), [
+            "Master volume +5%", "Master volume -5%",
+        ])
+        self.assertTrue(all("group" not in action for action in controls.ACTIONS))
+        self.assertEqual(controls.ACTION_BY_ID["metronome_tap"]["label"],
+                         "Metronome tap tempo")
+        self.assertEqual(controls.ACTION_BY_ID["metronome_sound_plus_1"]["label"],
+                         "Metronome next click sound")
+        self.assertEqual(controls.ACTION_BY_ID["metronome_sound_minus_1"]["label"],
+                         "Metronome previous click sound")
+        self.assertEqual(labels(("octave_shift_plus_", "octave_shift_minus_")), [
+            "Octave shift +1", "Octave shift -1",
+        ])
+        self.assertEqual(controls.ACTION_BY_ID["octave_shift_reset"]["label"],
+                         "Reset octave shift")
+        self.assertEqual(controls.ACTION_BY_ID["metronome_tempo_reset"]["label"],
+                         "Reset metronome tempo")
+        self.assertEqual(controls.ACTION_BY_ID["metronome_beats_reset"]["label"],
+                         "Reset metronome beats")
+        self.assertEqual(controls.ACTION_BY_ID["metronome_sound_reset"]["label"],
+                         "Reset metronome click sound")
+        self.assertEqual(controls.ACTION_BY_ID["recording_jump_to_start"]["label"],
+                         "Go to recording start")
+        self.assertEqual(controls.ACTION_BY_ID["recording_jump_to_end"]["label"],
+                         "Go to recording end")
+        self.assertEqual(controls.ACTION_BY_ID["bluetooth_rewind"]["label"],
+                         "Rewind Bluetooth playback")
+        self.assertEqual(controls.ACTION_BY_ID["bluetooth_fast_forward"]["label"],
+                         "Fast forward Bluetooth playback")
+        self.assertEqual(controls.ACTION_BY_ID["track_repeat_a"]["label"],
+                         "Set track repeat A")
+        self.assertEqual(controls.ACTION_BY_ID["recording_play_pause"]["label"],
+                         "Play or pause recording")
+        self.assertEqual(controls.ACTION_BY_ID["bluetooth_pair"]["label"],
+                         "Start or stop Bluetooth pairing")
+        self.assertEqual(controls.ACTION_BY_ID["bluetooth_disconnect"]["label"],
+                         "Disconnect Bluetooth device")
         self.assertEqual(labels(("track_seek_plus_", "track_seek_minus_")), [
             "Skip in track +2 s", "Skip in track -2 s",
             "Skip in track +5 s", "Skip in track -5 s",
@@ -1386,7 +1427,7 @@ class HubTest(unittest.TestCase):
         form = self.control_payload(
             hotkey=[{"kind": "key", "value": 108}, {"kind": "pedal", "value": 67}],
             actions={
-                "master_volume_up": [
+                "master_volume_plus_5": [
                     {"kind": "key", "value": 107},
                     {"kind": "pedal", "value": 64},
                     {"kind": "key", "value": 60},
@@ -1399,13 +1440,13 @@ class HubTest(unittest.TestCase):
             values = state.settings(db)
         self.assertEqual(values["controls"]["hotkey"], [
             {"kind": "key", "value": 108}, {"kind": "pedal", "value": 67}])
-        self.assertEqual(values["controls"]["actions"]["master_volume_up"], [
+        self.assertEqual(values["controls"]["actions"]["master_volume_plus_5"], [
             {"kind": "key", "value": 107}, {"kind": "pedal", "value": 64},
             {"kind": "key", "value": 60}])
         published = json.loads(state.SNAPSHOT.read_text())
         actions = {item["code"]: item for item in published["controls"]["actions"]}
-        self.assertEqual(actions[controls.ACTION_BY_ID["master_volume_up"]["code"]]["inputs"],
-                         values["controls"]["actions"]["master_volume_up"])
+        self.assertEqual(actions[controls.ACTION_BY_ID["master_volume_plus_5"]["code"]]["inputs"],
+                         values["controls"]["actions"]["master_volume_plus_5"])
         self.assertEqual(actions[controls.PRESET_BASE + 1]["preset"], 11)
         self.assertEqual(actions[controls.PRESET_BASE + 2]["preset"], 10)
         self.assertEqual(published["controls"]["pedal_functions"],
@@ -1413,37 +1454,37 @@ class HubTest(unittest.TestCase):
 
     def test_controls_allow_pedal_only_actions_without_hotkey(self):
         actions = {action["id"]: [] for action in controls.ACTIONS}
-        actions["master_volume_up"] = [{"kind": "pedal", "value": 64}]
+        actions["master_volume_plus_5"] = [{"kind": "pedal", "value": 64}]
         form = self.control_payload(hotkey=[], actions=actions)
         response = self.client.patch("/settings/controls", json=form)
         self.assertEqual(response.status_code, 200)
         with state.database() as db:
             values = state.settings(db)
         self.assertEqual(values["controls"]["hotkey"], [])
-        self.assertEqual(values["controls"]["actions"]["master_volume_up"],
+        self.assertEqual(values["controls"]["actions"]["master_volume_plus_5"],
                          [{"kind": "pedal", "value": 64}])
         self.assertEqual(values["controls"]["actions"]["preset_8"], [])
 
     def test_controls_validation_rejects_conflicts_and_invalid_inputs(self):
         conflict = self.control_payload(actions={
-            "master_volume_up": [{"kind": "key", "value": 106}],
-            "master_volume_down": [{"kind": "key", "value": 106}],
+            "master_volume_plus_5": [{"kind": "key", "value": 106}],
+            "master_volume_minus_5": [{"kind": "key", "value": 106}],
         })
         self.assertEqual(self.client.patch("/settings/controls", json=conflict).status_code, 400)
         no_hotkey = self.control_payload(hotkey=[], actions={
-            "master_volume_up": [{"kind": "key", "value": 106}],
+            "master_volume_plus_5": [{"kind": "key", "value": 106}],
         })
         self.assertEqual(self.client.patch("/settings/controls", json=no_hotkey).status_code, 400)
         invalid_key = self.control_payload(actions={
-            "master_volume_up": [{"kind": "key", "value": 109}],
+            "master_volume_plus_5": [{"kind": "key", "value": 109}],
         })
         self.assertEqual(self.client.patch("/settings/controls", json=invalid_key).status_code, 400)
         invalid_pedal = self.control_payload(actions={
-            "master_volume_up": [{"kind": "pedal", "value": 65}],
+            "master_volume_plus_5": [{"kind": "pedal", "value": 65}],
         })
         self.assertEqual(self.client.patch("/settings/controls", json=invalid_pedal).status_code, 400)
         duplicate = self.control_payload(actions={
-            "master_volume_up": [{"kind": "key", "value": 107}, {"kind": "key", "value": 107}],
+            "master_volume_plus_5": [{"kind": "key", "value": 107}, {"kind": "key", "value": 107}],
         })
         self.assertEqual(self.client.patch("/settings/controls", json=duplicate).status_code, 400)
         invalid_function = self.control_payload(
@@ -1844,12 +1885,12 @@ class HubTest(unittest.TestCase):
                                     if name.endswith(".wav")), sorted(expected))
 
     def test_metronome_sound_cycles_through_catalog(self):
-        for current, expected in ((1, 2), (60, 1)):
+        for current, delta, expected in ((1, 1, 2), (60, 1, 1), (2, -1, 1), (1, -1, 60)):
             with state.database(write=True) as db:
                 values = state.settings(db)
                 values["metronome"] = values["metronome"] | {"sound": current}
                 state.save_settings(db, values)
-            self.assertEqual(metronome.next_sound(), expected)
+            self.assertEqual(metronome.change_sound(delta), expected)
 
     def test_metronome_settings_publish(self):
         response = self.client.patch("/metronome", json={
@@ -1873,7 +1914,7 @@ class HubTest(unittest.TestCase):
         self.assertFalse(status.json["enabled"])
         self.assertFalse(status.json["available"])
 
-    def test_metronome_tap_tempo_uses_audio_clock(self):
+    def test_metronome_tap_uses_audio_clock(self):
         metronome.reset_taps()
         first = metronome.tap(now=10.0)
         self.assertEqual(first, {"bpm": 120, "taps": 1})
@@ -1916,7 +1957,7 @@ class HubTest(unittest.TestCase):
         with patch.object(control_service.metronome, "tap") as tap, \
                 patch.object(control_service.metronome, "adjust_beats",
                              return_value=(4, True)) as beats:
-            control_service.execute({"code": controls.ACTION_BY_ID["metronome_tap_tempo"]["code"], "preset": 0, "time": 12.5})
+            control_service.execute({"code": controls.ACTION_BY_ID["metronome_tap"]["code"], "preset": 0, "time": 12.5})
             control_service.execute({"code": controls.ACTION_BY_ID["metronome_beats_plus_1"]["code"], "preset": 0})
             control_service.execute({"code": controls.ACTION_BY_ID["metronome_beats_minus_1"]["code"], "preset": 0})
         tap.assert_called_once_with(now=12.5)
@@ -1931,8 +1972,8 @@ class HubTest(unittest.TestCase):
         engine.assert_called_once_with("metronome", toggle=True)
 
     def test_control_service_tap_tempo_and_beats_persist(self):
-        control_service.execute({"code": controls.ACTION_BY_ID["metronome_tap_tempo"]["code"], "preset": 0, "time": 5.0})
-        control_service.execute({"code": controls.ACTION_BY_ID["metronome_tap_tempo"]["code"], "preset": 0, "time": 5.4})
+        control_service.execute({"code": controls.ACTION_BY_ID["metronome_tap"]["code"], "preset": 0, "time": 5.0})
+        control_service.execute({"code": controls.ACTION_BY_ID["metronome_tap"]["code"], "preset": 0, "time": 5.4})
         control_service.execute({"code": controls.ACTION_BY_ID["metronome_beats_plus_1"]["code"], "preset": 0})
         with state.database() as db:
             values = state.settings(db)["metronome"]
@@ -2056,9 +2097,21 @@ class HubTest(unittest.TestCase):
         with state.database() as db:
             metronome_values = state.settings(db)["metronome"]
         self.assertEqual(metronome_values["bpm"], 123)
-        run("metronome_sound_toggle")
+        run("metronome_sound_plus_1")
         with state.database() as db:
             self.assertEqual(state.settings(db)["metronome"]["sound"], 2)
+        run("metronome_sound_minus_1")
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["metronome"]["sound"], 1)
+        run("metronome_beats_plus_1")
+        run("metronome_beats_plus_1")
+        run("metronome_sound_plus_1")
+        run("metronome_tempo_reset")
+        run("metronome_beats_reset")
+        run("metronome_sound_reset")
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["metronome"],
+                             {"bpm": 120, "beats": 4, "sound": 1})
 
     def test_control_service_seeks_and_speeds_track(self):
         playback = state.empty_track_status() | {
@@ -2079,8 +2132,8 @@ class HubTest(unittest.TestCase):
         playback = state.empty_track_status() | {"id": "track", "position": 12.5}
         with patch.object(state, "engine_status", return_value={"track": playback}), \
                 patch.object(control_service, "track_control") as track:
-            for identifier in ("track_loop_toggle", "track_repeat_a",
-                               "track_repeat_b", "track_repeat_clear", "track_shuffle_toggle"):
+            for identifier in ("track_loop", "track_repeat_a",
+                               "track_repeat_b", "track_repeat_clear", "track_shuffle"):
                 control_service.execute({"code": controls.ACTION_BY_ID[identifier]["code"]})
         self.assertEqual(track.call_args_list, [
             call("track-marks", a=12.5, b=None),
@@ -2089,8 +2142,8 @@ class HubTest(unittest.TestCase):
         ])
         with state.database() as db:
             self.assertEqual(state.settings(db)["tracks"], {"loop": "one", "shuffle": True})
-        control_service.execute({"code": controls.ACTION_BY_ID["track_loop_toggle"]["code"]})
-        control_service.execute({"code": controls.ACTION_BY_ID["track_loop_toggle"]["code"]})
+        control_service.execute({"code": controls.ACTION_BY_ID["track_loop"]["code"]})
+        control_service.execute({"code": controls.ACTION_BY_ID["track_loop"]["code"]})
         with state.database() as db:
             self.assertEqual(state.settings(db)["tracks"]["loop"], "off")
 
@@ -2106,6 +2159,44 @@ class HubTest(unittest.TestCase):
         run("transpose_reset")
         with state.database() as db:
             self.assertEqual(state.settings(db)["pitch"]["transpose"], 0)
+
+    def test_control_service_adjusts_octave_shift(self):
+        def run(identifier):
+            control_service.execute({"code": controls.ACTION_BY_ID[identifier]["code"]})
+
+        run("octave_shift_plus_1")
+        run("octave_shift_plus_1")
+        run("octave_shift_minus_1")
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["pitch"], {"transpose": 0, "octave_shift": 1})
+        run("octave_shift_reset")
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["pitch"]["octave_shift"], 0)
+        for _ in range(4):
+            run("octave_shift_plus_1")
+        with patch.object(control_service, "_cue") as cue:
+            run("octave_shift_plus_1")
+        cue.assert_called_once_with("error")
+        with state.database() as db:
+            self.assertEqual(state.settings(db)["pitch"]["octave_shift"], 3)
+
+    def test_control_service_jumps_recording(self):
+        playback = {"id": "take", "position": 30.0, "duration": 100.0}
+        with patch.object(state, "engine_status", return_value={"recording_playback": playback}), \
+                patch.object(control_service, "_engine", return_value={"ok": True}) as engine:
+            control_service.execute(
+                {"code": controls.ACTION_BY_ID["recording_jump_to_start"]["code"]})
+            control_service.execute(
+                {"code": controls.ACTION_BY_ID["recording_jump_to_end"]["code"]})
+        self.assertEqual(engine.call_args_list, [
+            call("recording-seek", position=0),
+            call("recording-seek", position=100.0),
+        ])
+        with patch.object(state, "engine_status", return_value={"recording_playback": {}}), \
+                patch.object(control_service, "_cue") as cue:
+            control_service.execute(
+                {"code": controls.ACTION_BY_ID["recording_jump_to_start"]["code"]})
+        cue.assert_called_once_with("error")
 
     def test_control_service_toggles_recording(self):
         with patch.object(state, "engine_status", return_value={"recorder": {"state": "idle"}}), \
@@ -2151,13 +2242,13 @@ class HubTest(unittest.TestCase):
         with patch.object(control_service.bluetooth, "status", return_value=current), \
                 patch.object(control_service.bluetooth, "set_powered") as power, \
                 patch.object(control_service, "_cue") as cue:
-            control_service.execute({"code": controls.ACTION_BY_ID["bluetooth_power_toggle"]["code"]})
+            control_service.execute({"code": controls.ACTION_BY_ID["bluetooth_power"]["code"]})
         power.assert_called_once_with(True)
         cue.assert_called_once_with("success")
         with patch.object(control_service.bluetooth, "status", return_value=current), \
                 patch.object(control_service.bluetooth, "start_pairing") as pair, \
                 patch.object(control_service, "_cue"):
-            control_service.execute({"code": controls.ACTION_BY_ID["bluetooth_pair_toggle"]["code"]})
+            control_service.execute({"code": controls.ACTION_BY_ID["bluetooth_pair"]["code"]})
         pair.assert_called_once_with()
         with patch.object(control_service.bluetooth, "status", return_value=current), \
                 patch.object(control_service.bluetooth, "disconnect") as disconnect, \
@@ -2172,14 +2263,14 @@ class HubTest(unittest.TestCase):
                              side_effect=bluetooth.BluetoothError("Bluetooth isn’t responding.")), \
                 patch.object(control_service, "_cue") as cue:
             control_service.execute(
-                {"code": controls.ACTION_BY_ID["bluetooth_power_toggle"]["code"]})
+                {"code": controls.ACTION_BY_ID["bluetooth_power"]["code"]})
         cue.assert_called_once_with("error")
 
     def test_control_service_dispatches_action_codes(self):
         with patch.object(control_service, "adjust_master_volume") as adjust, \
                 patch.object(control_service, "select_preset") as select:
-            control_service.execute({"code": controls.ACTION_BY_ID["master_volume_up"]["code"], "preset": 0})
-            control_service.execute({"code": controls.ACTION_BY_ID["master_volume_down"]["code"], "preset": 0})
+            control_service.execute({"code": controls.ACTION_BY_ID["master_volume_plus_5"]["code"], "preset": 0})
+            control_service.execute({"code": controls.ACTION_BY_ID["master_volume_minus_5"]["code"], "preset": 0})
             control_service.execute({"code": controls.PRESET_BASE + 2, "preset": 9})
             control_service.execute({"code": 99, "preset": 3})
         self.assertEqual(adjust.call_args_list,
@@ -2191,9 +2282,9 @@ class HubTest(unittest.TestCase):
                 patch.object(control_service, "toggle_track") as toggle, \
                 patch.object(control_service, "track_control") as track, \
                 patch.object(control_service, "panic") as panic:
-            control_service.execute({"code": controls.ACTION_BY_ID["live_instrument_volume_up"]["code"]})
-            control_service.execute({"code": controls.ACTION_BY_ID["track_volume_down"]["code"]})
-            control_service.execute({"code": controls.ACTION_BY_ID["bluetooth_audio_volume_up"]["code"]})
+            control_service.execute({"code": controls.ACTION_BY_ID["live_instrument_volume_plus_5"]["code"]})
+            control_service.execute({"code": controls.ACTION_BY_ID["track_volume_minus_5"]["code"]})
+            control_service.execute({"code": controls.ACTION_BY_ID["bluetooth_audio_volume_plus_5"]["code"]})
             control_service.execute({"code": controls.ACTION_BY_ID["track_play_pause"]["code"]})
             control_service.execute({"code": controls.ACTION_BY_ID["track_next"]["code"]})
             control_service.execute({"code": controls.ACTION_BY_ID["panic"]["code"]})
@@ -2234,7 +2325,7 @@ class HubTest(unittest.TestCase):
         engine.assert_called_once_with("track-pause", paused=False)
 
     def test_control_service_polls_engine_events(self):
-        event = {"code": controls.ACTION_BY_ID["master_volume_up"]["code"], "preset": 0}
+        event = {"code": controls.ACTION_BY_ID["master_volume_plus_5"]["code"], "preset": 0}
         with patch.object(state, "engine", return_value={"controls": [event]}) as engine, \
                 patch.object(control_service, "execute") as execute:
             self.assertEqual(control_service.poll_once(reset=True), 1)

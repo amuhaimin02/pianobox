@@ -1,3 +1,14 @@
+## [Unreleased]
+
+### Added
+
+- More assignable shortcuts: previous metronome click sound, octave shift steps, resets for metronome tempo, beats, click sound, and octave shift, go to start/end of a recording, and Bluetooth rewind and fast forward.
+
+### Changed
+
+- The shortcut list no longer shows a category for each action; each item shows only its name. Several shortcut names were renamed to stay unambiguous without the category, and volume and click-sound shortcut identifiers now follow the plus/minus naming used by the other stepped actions.
+- Existing shortcut assignments for the renamed volume and click-sound actions are not carried over.
+
 ## [0.2.0]
 
 ### Added

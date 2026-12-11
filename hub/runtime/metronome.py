@@ -204,14 +204,26 @@ def adjust_tempo(delta):
         return bpm, bpm != config["bpm"]
 
 
-def next_sound():
+def change_sound(delta):
     from . import state
 
     with state.database(write=True) as db:
         values = state.settings(db)
         config = values["metronome"]
         position = METRONOME_SOUND_VALUES.index(config["sound"])
-        sound = METRONOME_SOUND_VALUES[(position + 1) % len(METRONOME_SOUND_VALUES)]
+        sound = METRONOME_SOUND_VALUES[(position + delta) % len(METRONOME_SOUND_VALUES)]
         values["metronome"] = config | {"sound": sound}
         state.save_settings(db, values)
         return sound
+
+
+def reset_tempo():
+    return update({"bpm": METRONOME_DEFAULT["bpm"]})["bpm"]
+
+
+def reset_beats():
+    return update({"beats": METRONOME_DEFAULT["beats"]})["beats"]
+
+
+def reset_sound():
+    return update({"sound": METRONOME_DEFAULT["sound"]})["sound"]

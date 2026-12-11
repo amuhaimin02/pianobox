@@ -12,9 +12,9 @@
   import { createResource, watchError } from '../state.svelte.ts'
   import type { Preset, Trigger } from '../types'
 
-  interface Action { id: string; label: string; group?: string; preset?: number }
+  interface Action { id: string; label: string; preset?: number }
   interface Controls { hotkey: Trigger[]; actions: Record<string, Trigger[]>; pedal_functions: Record<string, string> }
-  interface Row { id: string; label: string; group?: string; preset?: number }
+  interface Row { id: string; label: string; preset?: number }
   const data = createResource<{
     controls: Controls; presets: Preset[]; actions: Action[]
     pedals: { cc: number; name: string }[]; functions: [string, string][]
@@ -34,11 +34,8 @@
     ...actions.filter(action => inputs(action.id).length > 0),
   ])
   const available = $derived(actions.filter(action => inputs(action.id).length === 0))
-  const actionChoices = $derived(actions.filter(action =>
-    action.id === target || inputs(action.id).length === 0))
   const actionKey = (action: Action) => action.id
-  const actionText = (action: Action) =>
-    [action.label, action.group].filter(Boolean).join(' ')
+  const actionText = (action: Action) => action.label
   const selected = $derived(actions.find(action => action.id === target))
   const selectedInputs = $derived(target ? inputs(target) : [])
   const rowName = $derived(target === 'hotkey' ? 'Hold keys' : selected?.label ?? 'Add shortcut')
@@ -117,6 +114,7 @@
     open = true
   }
   function chooseAction(value: string) {
+    if (value !== target && inputs(value).length) return
     const previous = target
     if (previous && previous !== 'hotkey' && previous !== value && form.draft) {
       const moved = inputs(previous).splice(0)
@@ -153,8 +151,6 @@
                 <strong>{row.label}</strong>
                 {#if row.preset}
                   <small>{data.data.presets[row.preset - 1]?.name ?? 'No preset in this slot'}</small>
-                {:else if row.group}
-                  <small>{row.group}</small>
                 {/if}
                 {#if row.id === 'hotkey' && !inputs(row.id).length}
                   <small>Add a key or pedal to use note shortcuts.</small>
@@ -206,7 +202,6 @@
           <ChevronDown aria-hidden="true" />
         </button>
       </div>
-      {#if !actionChoices.length}<p class="muted">Every action already has a shortcut.</p>{/if}
     {/if}
     {#if target}
       {#if selectedInputs.length}
@@ -249,24 +244,24 @@
   </Modal>
   <Modal bind:open={actionPickerOpen} title="Choose what it does"
          description="Search for what the shortcut should do.">
-    <SearchList items={actionChoices} itemKey={actionKey} text={actionText}
+    <SearchList items={actions} itemKey={actionKey} text={actionText}
                 active={actionPickerOpen} noun="action"
                 emptyMessage="No actions match your search.">
       {#snippet item(action)}
+        {@const assigned = action.id !== target && inputs(action.id).length > 0}
         <li class="row picker-item">
           <button type="button" class="picker-row"
                   aria-current={action.id === target ? 'true' : undefined}
-                  disabled={form.busy} onclick={() => chooseAction(action.id)}>
+                  aria-label={assigned ? action.label + ' already has a shortcut' : undefined}
+                  disabled={form.busy || assigned} onclick={() => chooseAction(action.id)}>
             <span class="row-body">
               <strong>{action.label}</strong>
-              {#if action.group}{' '}<small>{action.group}</small>{/if}
             </span>
             {#if action.id === target}<Check aria-hidden="true" />{/if}
           </button>
         </li>
       {/snippet}
     </SearchList>
-    {#if !actionChoices.length}<p class="muted">Every action already has a shortcut.</p>{/if}
   </Modal>
   <Modal bind:open={allAssignedOpen} title="Every action already has a shortcut"
          description="Add shortcut can only add an action that doesn't have one yet. To change a shortcut, tap its Edit button in the list. To free up an action, remove its keys or pedals first.">

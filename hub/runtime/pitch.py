@@ -47,25 +47,41 @@ def parse(payload):
     return changes
 
 
-def adjust(delta):
+def _adjust(key, delta, minimum, maximum):
     from . import state
 
     with state.database(write=True) as db:
         values = state.settings(db)
-        current = values["pitch"]["transpose"]
-        transpose = max(TRANSPOSE_MIN, min(TRANSPOSE_MAX, current + delta))
-        if transpose != current:
-            values["pitch"] = values["pitch"] | {"transpose": transpose}
+        current = values["pitch"][key]
+        value = max(minimum, min(maximum, current + delta))
+        if value != current:
+            values["pitch"] = values["pitch"] | {key: value}
             state.save_settings(db, values)
-        return transpose, transpose != current
+        return value, value != current
+
+
+def adjust(delta):
+    return _adjust("transpose", delta, TRANSPOSE_MIN, TRANSPOSE_MAX)
+
+
+def adjust_octave(delta):
+    return _adjust("octave_shift", delta, OCTAVE_SHIFT_MIN, OCTAVE_SHIFT_MAX)
+
+
+def _reset(key):
+    from . import state
+
+    with state.database(write=True) as db:
+        values = state.settings(db)
+        if values["pitch"][key] != 0:
+            values["pitch"] = values["pitch"] | {key: 0}
+            state.save_settings(db, values)
+        return 0
 
 
 def reset():
-    from . import state
+    return _reset("transpose")
 
-    with state.database(write=True) as db:
-        values = state.settings(db)
-        if values["pitch"]["transpose"] != 0:
-            values["pitch"] = values["pitch"] | {"transpose": 0}
-            state.save_settings(db, values)
-        return 0
+
+def reset_octave():
+    return _reset("octave_shift")
