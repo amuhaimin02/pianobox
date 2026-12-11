@@ -201,7 +201,7 @@ def download(job):
             # read1 returns after a single recv, so a trickle server cannot
             # hide inside one long blocking read; progress is a MiB of
             # growth within 120 seconds, not merely any byte.
-            read_block = getattr(response, "read1", response.read)
+            read_block = response.read1 if hasattr(response, "read1") else response.read
             with source.open("xb") as stream:
                 while True:
                     block = read_block(DOWNLOAD_CHUNK)
