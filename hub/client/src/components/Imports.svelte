@@ -23,6 +23,7 @@
   const urlTabId = id + '-url-tab'
   const filePanelId = id + '-file-panel'
   const urlPanelId = id + '-url-panel'
+  const urlHelpId = id + '-url-help'
   const trackAccept = [
     '.mp3', '.wav', '.flac', '.ogg', '.oga', '.opus', '.aiff', '.aif', '.aifc',
     '.au', '.snd', '.caf', '.w64', '.rf64', '.m4a', '.m4b', '.mp4', '.aac',
@@ -196,7 +197,8 @@
       </div>
     {:else}
       <div id={urlPanelId} class="stack" role="tabpanel" aria-labelledby={urlTabId}>
-        <label>{kind === 'track' ? 'Link to the audio file' : 'Link to the sample archive'}<input bind:value={url} type="url" maxlength="2048" required disabled={busy}></label>
+        <label>{kind === 'track' ? 'Link to the audio file' : 'Link to the sample archive'}<input bind:value={url} type="url" maxlength="2048" required disabled={busy} aria-describedby={urlHelpId}></label>
+        <p class="card-note" id={urlHelpId}>Downloads the file directly from this link. Paste a direct file link, not a web page.</p>
       </div>
     {/if}
     <DialogActions>
