@@ -551,7 +551,9 @@ def offline_engine_status(runtime_state):
                             "pending": 0, "pending_kind": "", "metronome": False,
                             "midi_input": runtime_state.get("midi_input", ""),
                             "inputs": runtime_state.get("inputs", []),
-                            "track": empty_track_status()}
+                            "track": empty_track_status(),
+                            "sound_preview": {"session": "", "loading": False,
+                                              "playing": False, "error": ""}}
 
 
 def engine_status():

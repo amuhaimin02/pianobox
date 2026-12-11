@@ -345,6 +345,8 @@ output { color: var(--muted); font-variant-numeric: tabular-nums; }
   display: block; overflow: auto; overscroll-behavior: contain;
 }
 .list > .row.picker-item { min-height: 0; padding: 0; }
+.row.picker-item .picker-row { flex: 1; min-width: 0; }
+.row.picker-item .preview-button { flex: none; margin-inline-end: .35rem; }
 .picker-row {
   display: flex; align-items: center; justify-content: flex-start; gap: .6rem;
   width: 100%; padding: .35rem .7rem; border: 0; border-radius: 0;

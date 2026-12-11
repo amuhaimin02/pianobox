@@ -832,6 +832,57 @@ def main():
                 send("803c00")
 
                 assert state.engine("record-stop-play")["ok"]
+
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["volumes"]["recording_playback"] = 100
+                    state.save_settings(db, values)
+                send("peak")
+                started = state.engine("sound-preview",
+                                       selection={"kind": "instrument", "id": 6})
+                assert started["ok"], started
+                preview_session = started["session"]
+                until(lambda: state.engine("status")["sound_preview"]["playing"])
+                status = state.engine("status")
+                assert status["sound_preview"]["session"] == preview_session
+                assert status["recording_playback"]["id"] == "", status["recording_playback"]
+                assert (status["active_kind"], status["active"]) == ("instrument", 6)
+                time.sleep(0.2)
+                assert int(send("peak")) > 100, "sound preview produced no sound"
+                assert not state.engine("recording-pause", paused=True,
+                                         session=preview_session)["ok"]
+                assert state.engine("sound-preview-stop", session=preview_session)["ok"]
+                until(lambda: not state.engine("status")["sound_preview"]["playing"])
+                assert not state.engine("sound-preview-stop", session="0")["ok"]
+
+                with state.database() as db:
+                    sample_row = db.execute(
+                        "SELECT library, path FROM instruments WHERE id=6").fetchone()
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["recordings"] = values["recordings"] | {"loop": "one"}
+                    state.save_settings(db, values)
+                started = state.engine("sound-preview", sample={
+                    "library": sample_row["library"], "path": sample_row["path"],
+                    "gain_db": 0, "octave_shift": 0})
+                assert started["ok"], started
+                preview_session = started["session"]
+                until(lambda: state.engine("status")["sound_preview"]["playing"])
+
+                def preview_finished():
+                    current = state.engine("status")["sound_preview"]
+                    return (current["session"] == preview_session
+                            and not current["playing"] and not current["loading"]
+                            and not current["error"])
+
+                until(preview_finished, timeout=20)
+                time.sleep(1)
+                assert preview_finished(), "preview looped or stayed loaded after finishing"
+                with state.database(write=True) as db:
+                    values = state.settings(db)
+                    values["recordings"] = values["recordings"] | {"loop": "off"}
+                    state.save_settings(db, values)
+
                 auto_record = "c" * 32
                 assert state.engine("auto-record-save", id=auto_record)["ok"]
                 auto_path = state.RECORDINGS / f"{auto_record}.json"

@@ -8,6 +8,10 @@ export interface TrackPlayback {
   loading: boolean; position: number; duration: number; speed: number
   a: number | null; b: number | null; error: string
 }
+export type SoundPreview =
+  | { selection: Selection }
+  | { sample: { library: string; path: string; gain_db?: number; octave_shift?: number } }
+export interface SoundPreviewStatus { session: string; loading: boolean; playing: boolean; error: string }
 export interface Recorder {
   id: string; state: 'idle' | 'saving' | 'recording'; duration: number; events: number
   error: string; auto_record?: { events: number; seconds: number }
@@ -63,7 +67,7 @@ export interface Status {
   xruns?: number; engine_age?: number; buffer?: number; periods?: number
   outputs: Output[]; inputs?: string[]; track?: TrackPlayback
   bluetooth?: { streaming?: boolean; device?: string; message?: string }
-  recorder?: Recorder; recording_playback?: RecordingPlayback
+  recorder?: Recorder; recording_playback?: RecordingPlayback; sound_preview?: SoundPreviewStatus
 }
 export interface Instrument {
   id: number; name: string; library: string; path: string; gain_db: number; octave_shift: number

@@ -111,6 +111,16 @@ def recording_command(send, command, **arguments):
     return engine_action(send, command, "The recording couldn’t be controlled. Try again.", **arguments)
 
 
+def sound_preview(send, **arguments):
+    if not state.sync_engine_state():
+        raise ActionError(503, "The audio couldn’t be prepared. Try again.")
+    return engine_action(send, "sound-preview", "The sound couldn’t be previewed. Try again.", **arguments)
+
+
+def sound_preview_stop(send, **arguments):
+    return engine_action(send, "sound-preview-stop", "The preview couldn’t be stopped. Try again.", **arguments)
+
+
 def save_auto_record(send):
     return recording_command(send, "auto-record-save", id=secrets.token_hex(16))
 

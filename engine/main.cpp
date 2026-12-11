@@ -636,6 +636,7 @@ private:
         engine_.recording_release.store(true, std::memory_order_release);
         playback_id_.clear();
         playback_error_.clear();
+        preview_error_.clear();
         engine_.recorder.request_start();
         return true;
     }
@@ -644,6 +645,8 @@ private:
         playback_cancelled_ = true;
         engine_.recording_player.request_stop();
         engine_.recording_release.store(true, std::memory_order_release);
+        if (playback_id_ == "sound_preview")
+            preview_error_.clear();
         playback_id_.clear();
         playback_error_.clear();
     }
@@ -684,6 +687,7 @@ private:
                                   const fs::path& path, std::unique_ptr<RecordingBuffer> buffer = {}) {
         playback_cancelled_ = false;
         playback_error_.clear();
+        preview_error_.clear();
         playback_id_ = id;
         playback_session_ = ++session_;
         preview_peaks_.clear();
@@ -746,6 +750,55 @@ private:
         buffer->frames = std::max<std::uint64_t>(1, events.back().frame);
         buffer->events = std::move(events);
         queue_recording_playback("auto_record", spec, {}, std::move(buffer));
+        return true;
+    }
+
+    // The audition phrase: four quarter notes then a whole-note chord at
+    // 150 BPM, with a release tail after the last note-off.
+    std::unique_ptr<RecordingBuffer> sound_preview_buffer() const {
+        const auto rate = engine_.rate;
+        const auto at = [rate](double seconds) {
+            return static_cast<std::uint64_t>(seconds * rate);
+        };
+        auto buffer = std::make_unique<RecordingBuffer>();
+        const auto note = [&buffer](std::uint64_t frame, unsigned char key, bool on) {
+            buffer->events.push_back(
+                {frame, static_cast<std::uint8_t>(on ? 0x90 : 0x80), key,
+                 static_cast<std::uint8_t>(on ? 100 : 0), -1});
+        };
+        unsigned index = 0;
+        for (const unsigned char key : {60, 64, 67, 72}) {
+            const auto start = at(index * 0.4);
+            note(start, key, true);
+            note(at(index * 0.4 + 0.35), key, false);
+            ++index;
+        }
+        for (const unsigned char key : {64, 67, 72}) {
+            note(at(1.6), key, true);
+        }
+        for (const unsigned char key : {64, 67, 72}) {
+            note(at(3.15), key, false);
+        }
+        buffer->frames = at(5.2);
+        return buffer;
+    }
+
+    bool play_sound_preview(json_object* request, std::string& failure) {
+        if (record_active_ || engine_.recorder.recording() || engine_.recorder.take_ready() ||
+            recording_save_.valid()) {
+            failure = "Stop recording before previewing a sound.";
+            return false;
+        }
+        if (playback_loading_.valid()) {
+            failure = "Wait for the sound to finish preparing.";
+            return false;
+        }
+        read_snapshot();
+        sound::LoadSpec spec;
+        if (!sound::build_preview_spec(config_.get(), request, spec, failure))
+            return false;
+        queue_recording_playback("sound_preview", spec, {}, sound_preview_buffer());
+        preview_session_ = playback_session_;
         return true;
     }
 
@@ -877,7 +930,15 @@ private:
         if (playback_cancelled_)
             return;
         if (!failure.empty() || !loaded.playback || !loaded.performance) {
-            playback_error_ = failure.empty() ? "This recording couldn’t be prepared." : failure;
+            const bool preview = playback_id_ == "sound_preview";
+            const std::string message = failure.empty()
+                ? (preview ? "This sound couldn’t be prepared."
+                           : "This recording couldn’t be prepared.")
+                : failure;
+            if (preview)
+                preview_error_ = message;
+            else
+                playback_error_ = message;
             engine_.recording_release.store(true, std::memory_order_release);
             cue_error();
             return;
@@ -1114,6 +1175,13 @@ private:
     }
 
     void auto_advance_recording() {
+        if (playback_id_ == "sound_preview") {
+            if (engine_.recording_player.consume_finished()) {
+                playback_id_.clear();
+                engine_.recording_release.store(true, std::memory_order_release);
+            }
+            return;
+        }
         if (engine_.recording_player.consume_finished() && !playback_id_.empty())
             advance_recording(1, true);
     }
@@ -1274,22 +1342,25 @@ private:
         auto add_recording_playback = [&] {
             auto* playback = json_object_new_object();
             add_session(playback, playback_session_);
-            const bool loading = !playback_id_.empty() && playback_error_.empty() && !recording_ready();
+            // A sound preview borrows this slot but is not a recording, so
+            // reporting it here would look like a loaded take to the Hub.
+            const bool preview = playback_id_ == "sound_preview";
+            const bool loading = !preview && !playback_id_.empty() && playback_error_.empty() && !recording_ready();
             json_object_object_add(playback, "id",
-                                   json_object_new_string(playback_id_.c_str()));
+                                   json_object_new_string(preview ? "" : playback_id_.c_str()));
             json_object_object_add(playback, "loading", json_object_new_boolean(loading));
             json_object_object_add(playback, "playing",
-                                   json_object_new_boolean(engine_.recording_player.playing()));
+                                   json_object_new_boolean(!preview && engine_.recording_player.playing()));
             json_object_object_add(playback, "paused",
-                                   json_object_new_boolean(engine_.recording_player.paused()));
+                                   json_object_new_boolean(!preview && engine_.recording_player.paused()));
             json_object_object_add(playback, "finished",
-                                   json_object_new_boolean(engine_.recording_player.finished()));
+                                   json_object_new_boolean(!preview && engine_.recording_player.finished()));
             json_object_object_add(playback, "position",
-                                   json_object_new_double(engine_.recording_player.position()));
+                                   json_object_new_double(preview ? 0 : engine_.recording_player.position()));
             json_object_object_add(playback, "duration",
-                                   json_object_new_double(engine_.recording_player.duration()));
-            const auto mark_a = engine_.recording_player.mark_a();
-            const auto mark_b = engine_.recording_player.mark_b();
+                                   json_object_new_double(preview ? 0 : engine_.recording_player.duration()));
+            const auto mark_a = preview ? -1 : engine_.recording_player.mark_a();
+            const auto mark_b = preview ? -1 : engine_.recording_player.mark_b();
             json_object_object_add(playback, "a", mark_a < 0
                 ? json_object_new_null() : json_object_new_double(mark_a));
             json_object_object_add(playback, "b", mark_b < 0
@@ -1297,6 +1368,22 @@ private:
             json_object_object_add(playback, "error",
                                    json_object_new_string(playback_error_.c_str()));
             json_object_object_add(result.get(), "recording_playback", playback);
+        };
+        auto add_sound_preview = [&] {
+            auto* preview = json_object_new_object();
+            const bool active = playback_id_ == "sound_preview";
+            // Keep the last session after finishing so clients can tell their
+            // preview ended instead of mistaking a stale status for loading.
+            json_object_object_add(preview, "session",
+                                   json_object_new_string(
+                                       preview_session_ ? std::to_string(preview_session_).c_str() : ""));
+            const bool loading = active && preview_error_.empty() && !recording_ready();
+            json_object_object_add(preview, "loading", json_object_new_boolean(loading));
+            json_object_object_add(preview, "playing",
+                                   json_object_new_boolean(active && engine_.recording_player.playing()));
+            json_object_object_add(preview, "error",
+                                   json_object_new_string(active ? preview_error_.c_str() : ""));
+            json_object_object_add(result.get(), "sound_preview", preview);
         };
         const auto name = string_value(member(request, "command"));
         const bool busy = engine_.busy.load(std::memory_order_acquire);
@@ -1334,6 +1421,7 @@ private:
             add_track();
             add_recorder();
             add_recording_playback();
+            add_sound_preview();
         } else if (name == "reset-xruns") {
             engine_.xruns.store(0, std::memory_order_relaxed);
             add_int("xruns", 0);
@@ -1579,7 +1667,9 @@ private:
             add_recording_playback();
         } else if (name == "recording-pause") {
             auto* paused = member(request, "paused");
-            if (!is_current(playback_session_, recording_ready())) {
+            if (playback_id_ == "sound_preview") {
+                add_string("error", "A sound preview is playing.");
+            } else if (!is_current(playback_session_, recording_ready())) {
                 add_string("error", "This recording changed. Try again.");
             } else if (!paused || !json_object_is_type(paused, json_type_boolean)) {
                 add_string("error", "The recording pause request was incomplete.");
@@ -1590,7 +1680,9 @@ private:
             add_recording_playback();
         } else if (name == "recording-seek") {
             auto* position = member(request, "position");
-            if (!is_current(playback_session_, recording_ready())) {
+            if (playback_id_ == "sound_preview") {
+                add_string("error", "A sound preview is playing.");
+            } else if (!is_current(playback_session_, recording_ready())) {
                 add_string("error", "This recording changed. Try again.");
             } else if (!position || (json_object_get_type(position) != json_type_int &&
                               json_object_get_type(position) != json_type_double) ||
@@ -1604,7 +1696,9 @@ private:
             add_recording_playback();
         } else if (name == "recording-next" || name == "recording-previous") {
             read_snapshot();
-            if (!advance_recording(name == "recording-next" ? 1 : -1, false))
+            if (playback_id_ == "sound_preview") {
+                add_string("error", "A sound preview is playing.");
+            } else if (!advance_recording(name == "recording-next" ? 1 : -1, false))
                 add_string("error", name == "recording-next" ? "No next recording." : "No previous recording.");
             add_bool("ok", !member(result.get(), "error"));
             add_recorder();
@@ -1625,7 +1719,9 @@ private:
             double a = -1, b = -1;
             const bool valid = parse_mark("a", a) && parse_mark("b", b);
             const double duration = engine_.recording_player.duration();
-            if (!is_current(playback_session_, recording_ready())) {
+            if (playback_id_ == "sound_preview") {
+                add_string("error", "A sound preview is playing.");
+            } else if (!is_current(playback_session_, recording_ready())) {
                 add_string("error", "This recording changed. Try again.");
             } else if (!valid) {
                 add_string("error", "Choose a valid preview position.");
@@ -1640,6 +1736,22 @@ private:
             }
             add_bool("ok", !member(result.get(), "error"));
             add_recording_playback();
+        } else if (name == "sound-preview") {
+            std::string failure;
+            if (!play_sound_preview(request, failure))
+                add_string("error", failure);
+            add_bool("ok", failure.empty());
+            if (failure.empty())
+                add_string("session", std::to_string(playback_session_));
+            add_sound_preview();
+        } else if (name == "sound-preview-stop") {
+            if (playback_id_ != "sound_preview" || !is_current(playback_session_, true)) {
+                add_string("error", "This preview has ended. Try again.");
+            } else {
+                stop_recording_playback();
+            }
+            add_bool("ok", !member(result.get(), "error"));
+            add_sound_preview();
         } else if (name == "auto-record-play") {
             std::string failure;
             if (!play_auto_record(failure))
@@ -1704,6 +1816,7 @@ private:
             engine_.recording_release.store(true, std::memory_order_release);
             playback_id_.clear();
             playback_error_.clear();
+            preview_error_.clear();
             add_bool("ok", true);
         } else {
             add_bool("ok", false);
@@ -1725,11 +1838,11 @@ private:
     std::future<std::string> recording_save_;
     std::future<PlaybackLoad> playback_loading_;
     RecordingMeta record_meta_;
-    std::string record_id_, record_error_, playback_id_, playback_error_;
+    std::string record_id_, record_error_, playback_id_, playback_error_, preview_error_;
     bool record_active_{false}, record_discard_{false};
     std::uint64_t session_ = static_cast<std::uint64_t>(
         std::chrono::steady_clock::now().time_since_epoch().count());
-    std::uint64_t track_session_{}, track_stream_session_{}, playback_session_{};
+    std::uint64_t track_session_{}, track_stream_session_{}, playback_session_{}, preview_session_{};
     std::vector<unsigned char> preview_peaks_;
     double preview_duration_{};
     bool playback_cancelled_{false};

@@ -88,9 +88,18 @@
       key: 'preset:' + item.id, label: item.name, group: 'Preset',
     })),
   ])
-  const soundOptions = $derived(sounds.map(sound => ({
-    value: sound.key, label: sound.label, group: sound.group,
-  })))
+  const soundOptions = $derived(sounds.map(sound => {
+    const [kind, identifier] = sound.key.split(':')
+    return {
+      value: sound.key, label: sound.label, group: sound.group,
+      preview: {
+        selection: {
+          kind: kind === 'preset' ? 'preset' as const : 'instrument' as const,
+          id: Number(identifier),
+        },
+      },
+    }
+  }))
   const selectedSelection = $derived.by(() => {
     const [kind, identifier] = soundKey.split(':')
     const id = Number(identifier)

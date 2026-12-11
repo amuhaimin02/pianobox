@@ -319,6 +319,14 @@ turn the screen off.
   the full row. It is used for long lists such as archives, sample definitions,
   instruments, saved sounds, devices, and shortcut actions. A picker opened
   from another dialog stacks above it.
+- A **sound preview** plays a short fixed phrase through a candidate sound
+  without changing the selection or saving anything: C4, E4, G4, and C5 as
+  quarter notes at 150 BPM, then E4, G4, and C5 as a whole-note chord.
+  Picker rows for samples, instruments, and saved sounds carry a play button
+  on their trailing edge (failed samples have none); in the preset editor it
+  previews the instrument picked for that slot on its own. Previews use the
+  **Recording playback** volume, start by stopping any recording playback,
+  and the button stops a preview that is playing.
 - The **MIDI input picker** starts listening when opened and closes on an
   accepted input. It also offers a list. Preset split points accept keys only,
   and shortcut assignment also accepts pedals.

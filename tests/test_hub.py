@@ -604,6 +604,86 @@ class HubTest(unittest.TestCase):
         invalid = self.client.post("/suggest_gains", json={"library": token, "path": "missing.sfz"})
         self.assertEqual(invalid.status_code, 400)
 
+    def test_sound_preview(self):
+        token = self.import_file(two_instrument_package())
+        upper = self.add_instrument(token, "a.sfz", "Upper")
+        preset = self.client.post("/presets", json={
+            "name": "Split Grand", "split": 60,
+            "slots": {"upper1": {"instrument": upper["id"], "gain_db": 0}},
+        })
+        self.assertEqual(preset.status_code, 201, preset.get_data(as_text=True))
+        preset_id = preset.json["id"]
+
+        with patch.object(app, "engine", return_value={"ok": True, "session": "7"}) as control:
+            response = self.client.post("/sound-preview", json={
+                "selection": {"kind": "instrument", "id": upper["id"]}})
+            self.assertEqual(response.status_code, 200, response.get_data(as_text=True))
+            self.assertEqual(response.json, {"ok": True, "session": "7"})
+            control.assert_called_once_with(
+                "sound-preview", selection={"kind": "instrument", "id": upper["id"]})
+        with patch.object(app, "engine", return_value={"ok": True, "session": "8"}) as control:
+            response = self.client.post("/sound-preview", json={
+                "selection": {"kind": "preset", "id": preset_id}})
+            self.assertEqual(response.status_code, 200)
+            control.assert_called_once_with(
+                "sound-preview", selection={"kind": "preset", "id": preset_id})
+        with patch.object(app, "engine", return_value={"ok": True, "session": "9"}) as control:
+            response = self.client.post("/sound-preview", json={
+                "sample": {"library": token, "path": "b.sfz", "gain_db": -3.5, "octave_shift": 1}})
+            self.assertEqual(response.status_code, 200)
+            control.assert_called_once_with("sound-preview", sample={
+                "library": token, "path": "b.sfz", "gain_db": -3.5, "octave_shift": 1})
+
+        with patch.object(app, "engine", return_value={"ok": True}) as control:
+            both = self.client.post("/sound-preview", json={
+                "selection": {"kind": "instrument", "id": upper["id"]},
+                "sample": {"library": token, "path": "b.sfz"}})
+            self.assertEqual(both.status_code, 400)
+            neither = self.client.post("/sound-preview", json={})
+            self.assertEqual(neither.status_code, 400)
+            missing = self.client.post("/sound-preview", json={
+                "selection": {"kind": "instrument", "id": 999}})
+            self.assertEqual(missing.status_code, 404)
+            bad_kind = self.client.post("/sound-preview", json={
+                "selection": {"kind": "track", "id": upper["id"]}})
+            self.assertEqual(bad_kind.status_code, 400)
+            control.assert_not_called()
+
+        with state.database(write=True) as db:
+            row = db.execute("SELECT entries FROM libraries WHERE id=?", (token,)).fetchone()
+            entries = json.loads(row["entries"]) + [
+                {"path": "bad.sfz", "error": "This definition doesn’t contain any playable sounds."}]
+            db.execute("UPDATE libraries SET entries=? WHERE id=?", (json.dumps(entries), token))
+        with patch.object(app, "engine", return_value={"ok": True}) as control:
+            failed = self.client.post("/sound-preview", json={
+                "sample": {"library": token, "path": "bad.sfz"}})
+            self.assertEqual(failed.status_code, 400)
+            unknown = self.client.post("/sound-preview", json={
+                "sample": {"library": "missing", "path": "b.sfz"}})
+            self.assertEqual(unknown.status_code, 404)
+            loud = self.client.post("/sound-preview", json={
+                "sample": {"library": token, "path": "b.sfz", "gain_db": 21}})
+            self.assertEqual(loud.status_code, 400)
+            control.assert_not_called()
+
+        with patch.object(app, "engine", return_value={
+                "ok": False, "error": "Stop recording before previewing a sound."}):
+            refused = self.client.post("/sound-preview", json={
+                "selection": {"kind": "instrument", "id": upper["id"]}})
+            self.assertEqual(refused.status_code, 409)
+        with patch.object(app, "engine", side_effect=OSError("offline")):
+            offline = self.client.post("/sound-preview", json={
+                "selection": {"kind": "instrument", "id": upper["id"]}})
+            self.assertEqual(offline.status_code, 503)
+
+        with patch.object(app, "engine", return_value={"ok": True}) as control:
+            stopped = self.client.post("/sound-preview/stop", json={"session": "9"})
+            self.assertEqual(stopped.status_code, 200)
+            control.assert_called_once_with("sound-preview-stop", session="9")
+            bad_session = self.client.post("/sound-preview/stop", json={"session": "x"})
+            self.assertEqual(bad_session.status_code, 400)
+            control.assert_called_once_with("sound-preview-stop", session="9")
+
     def test_instrument_edit_and_suggest_gain_api(self):
         token = self.import_file(package())
         item = self.add_instrument(token, "tone.sfz", "Tone")

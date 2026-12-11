@@ -125,6 +125,42 @@ inline bool build_spec(json_object* config, int kind, int id, LoadSpec& spec,
     return true;
 }
 
+inline bool build_preview_spec(json_object* config, json_object* request, LoadSpec& spec,
+                               std::string& error) {
+    if (auto* selection = member(request, "selection")) {
+        const int kind = parse_kind(member(selection, "kind"));
+        const int id = int_member(selection, "id");
+        if (kind == SelectionNone || !id) {
+            error = "Choose a sound to preview.";
+            return false;
+        }
+        return build_spec(config, kind, id, spec, error);
+    }
+    auto* sample = member(request, "sample");
+    if (!sample) {
+        error = "Choose a sound to preview.";
+        return false;
+    }
+    const std::string library = string_value(member(sample, "library"));
+    const std::string path = string_value(member(sample, "path"));
+    const auto escapes = [](const std::string& value) {
+        const fs::path candidate(value);
+        return value.empty() || candidate.is_absolute() ||
+            std::any_of(candidate.begin(), candidate.end(),
+                        [](const fs::path& part) { return part == ".."; });
+    };
+    if (escapes(library) || escapes(path) || fs::path(library).has_parent_path()) {
+        error = "Choose a playable sample.";
+        return false;
+    }
+    spec.kind = SelectionInstrument;
+    spec.slots[Performance::Upper1] = SlotSpec{
+        std::clamp(number_member(sample, "gain_db"), -20.0f, 20.0f),
+        library + "/" + path, octave_shift(sample),
+    };
+    return true;
+}
+
 inline std::unique_ptr<Performance> load_performance(const LoadSpec& spec, const fs::path& root,
                                               unsigned rate, unsigned block,
                                               unsigned polyphony, bool cue_on_switch = false) {

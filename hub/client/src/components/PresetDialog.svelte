@@ -29,6 +29,7 @@
   const editing = $derived(Boolean(preset))
   const instrumentOptions = $derived(instruments.map(entry => ({
     value: entry.id, label: entry.name,
+    preview: { selection: { kind: 'instrument', id: entry.id } } as const,
   })))
 
   function slotOptions(slot: SlotName) {

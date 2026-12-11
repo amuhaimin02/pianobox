@@ -45,6 +45,9 @@
   })))
   const sampleOptions = $derived(entries.map(entry => ({
     value: entry.path, label: entry.path.replace(/\.sfz$/i, ''),
+    preview: {
+      sample: { library, path: entry.path, gain_db: gain, octave_shift: octaveShift },
+    } as const,
   })))
   let suggesting = $state(false)
   let suggestionTimer: ReturnType<typeof setTimeout> | undefined

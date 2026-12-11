@@ -1,9 +1,12 @@
 <script lang="ts">
-  import { CircleCheck, TriangleExclamationPoint } from '@lucide/svelte'
+  import { untrack } from 'svelte'
+  import { CircleCheck, LoaderCircle, Play, Square, TriangleExclamationPoint } from '@lucide/svelte'
   import { createResource } from '../state.svelte.ts'
+  import { createSoundPreview } from '../soundPreview.svelte.ts'
+  import IconButton from './IconButton.svelte'
   import Modal from './Modal.svelte'
   import SearchList from './SearchList.svelte'
-  import type { Instrument, Library, SampleEntry } from '../types'
+  import type { Instrument, Library, SampleEntry, SoundPreview } from '../types'
 
   interface Props {
     library?: Library
@@ -22,6 +25,19 @@
     item.library === library?.id).map(item => item.path)))
   const entryKey = (entry: { path: string }) => entry.path
   const entryText = (entry: { path: string }) => entry.path.replace(/\.sfz$/i, '')
+  const preview = createSoundPreview()
+
+  $effect(() => {
+    if (!open) untrack(() => preview.stop())
+  })
+
+  function previewPayload(entry: SampleEntry): SoundPreview | undefined {
+    if (!library || entry.error) return undefined
+    const used = instruments.find(item => item.library === library.id && item.path === entry.path)
+    return used
+      ? { selection: { kind: 'instrument', id: used.id } }
+      : { sample: { library: library.id, path: entry.path } }
+  }
 
   function showError(entry: { path: string; error?: string | null }) {
     failing = entry
@@ -40,6 +56,10 @@
               noun="sample" emptyMessage="No samples match your search.">
     {#snippet item(entry)}
       {@const alreadyAdded = !entry.error && usedPaths.has(entry.path)}
+      {@const payload = previewPayload(entry)}
+      {@const key = 'sample:' + (library?.id ?? '') + '/' + entry.path}
+      {@const state = payload ? preview.stateFor(key) : 'idle'}
+      {@const loadingKey = preview.loadingKey()}
       <li class="row picker-item">
         <button type="button" class="picker-row" disabled={alreadyAdded}
                 aria-label={entry.error ? 'Show error for ' + entryText(entry)
@@ -53,6 +73,21 @@
             <CircleCheck aria-hidden="true" />
           {/if}
         </button>
+        {#if payload}
+          <IconButton class="preview-button"
+                      label={(state === 'playing' ? 'Stop preview of ' : 'Preview ') + entryText(entry)}
+                      pressed={state === 'playing'}
+                      disabled={state !== 'playing' && loadingKey !== '' && loadingKey !== key}
+                      onclick={() => preview.toggle(key, payload)}>
+            {#if state === 'loading'}
+              <LoaderCircle class="spinner" aria-hidden="true" />
+            {:else if state === 'playing'}
+              <Square aria-hidden="true" />
+            {:else}
+              <Play aria-hidden="true" />
+            {/if}
+          </IconButton>
+        {/if}
       </li>
     {/snippet}
   </SearchList>

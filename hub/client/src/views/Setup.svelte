@@ -59,6 +59,7 @@
     value: instrument.id,
     label: instrument.name,
     group: libraryName(instrument.library),
+    preview: { selection: { kind: 'instrument', id: instrument.id } } as const,
   })))
   const displayKeys = $derived(hub.status?.general?.keyboard !== false
     || hub.status?.general?.chords !== false)

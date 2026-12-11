@@ -339,6 +339,7 @@ export function demoApi() {
   let recorderAt = 0
   let recorderId = ''
   let recordingPlayback
+  let soundPreview = { session: '', at: 0 }
   let recordingAt = 0
   let recordingOffset = 0
   let recordingPaused = false
@@ -721,6 +722,12 @@ export function demoApi() {
         error: '', auto_record: { events: 720, seconds: 120 },
       },
       recording_playback: playbackSnapshot(),
+      sound_preview: soundPreview.session ? {
+        session: soundPreview.session,
+        loading: now() - soundPreview.at < 0.6,
+        playing: now() - soundPreview.at >= 0.6 && now() - soundPreview.at < 5.8,
+        error: '',
+      } : { session: '', loading: false, playing: false, error: '' },
     }
   }
 
@@ -1060,6 +1067,19 @@ export function demoApi() {
       return { ok: true }
     }
     if (path === '/play') { selection = data; return { ok: true } }
+    if (path === '/sound-preview') {
+      soundPreview = { session: String(++playbackSession), at: now() }
+      changed()
+      return { ok: true, session: soundPreview.session }
+    }
+    if (path === '/sound-preview/stop') {
+      if (data.session && data.session !== soundPreview.session) {
+        throw new Error('This preview has ended. Try again.')
+      }
+      soundPreview = { session: '', at: 0 }
+      changed()
+      return { ok: true }
+    }
     if (path === '/metronome') { Object.assign(metronome, data); return get(path) }
     if (path === '/metronome/play') {
       if (data.enabled && !clicking) metronomeAt = now()

@@ -1,9 +1,12 @@
+import type { SoundPreview } from './types'
+
 export interface PickerOption {
   value: string | number
   label: string
   description?: string
   group?: string
   disabled?: boolean
+  preview?: SoundPreview
 }
 
 export function filterPickerItems<T>(items: T[], query: string, text: (item: T) => string): T[] {

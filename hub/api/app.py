@@ -875,6 +875,46 @@ def create_app():
             response["message"] = "Selection saved. Audio is offline."
         return jsonify(response)
 
+    @app.post("/sound-preview")
+    def preview_sound():
+        payload = object_payload()
+        has_selection = "selection" in payload
+        if has_selection == ("sample" in payload):
+            abort(400, "Choose a sound to preview.")
+        if has_selection:
+            raw = payload.get("selection")
+            if not isinstance(raw, dict):
+                abort(400, "Choose an instrument or preset.")
+            kind = raw.get("kind")
+            identifier = raw.get("id")
+            if kind not in ("instrument", "preset") or type(identifier) is not int or identifier <= 0:
+                abort(400, "Choose an instrument or preset.")
+            with database() as db:
+                actions.require_selection(db, {"kind": kind, "id": identifier})
+            arguments = {"selection": {"kind": kind, "id": identifier}}
+        else:
+            raw = payload.get("sample")
+            if not isinstance(raw, dict):
+                abort(400, "Choose a playable sample.")
+            library = text_field(raw, "library")
+            path = text_field(raw, "path", strip=False)
+            gain_db = number(raw.get("gain_db", 0), GAIN_MIN_DB, GAIN_MAX_DB, "Pre-gain")
+            shift = octave_shift(raw.get("octave_shift", 0))
+            with database() as db:
+                if not db.execute("SELECT id FROM libraries WHERE id=?", (library,)).fetchone():
+                    abort(404, ERROR_MESSAGES["unknown-library"])
+                if not library_entry_is_playable(db, library, path):
+                    abort(400, ERROR_MESSAGES["invalid-sfz"])
+            arguments = {"sample": {"library": library, "path": path,
+                                    "gain_db": gain_db, "octave_shift": shift}}
+        result = actions.sound_preview(engine, **arguments)
+        return jsonify(ok=True, session=result.get("session", ""))
+
+    @app.post("/sound-preview/stop")
+    def stop_sound_preview():
+        payload = object_payload()
+        return jsonify(actions.sound_preview_stop(engine, **playback_session(payload)))
+
     @app.post("/panic")
     def midi_panic():
         try:

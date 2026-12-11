@@ -1,6 +1,9 @@
 <script lang="ts">
-  import { Check, ChevronDown } from '@lucide/svelte'
+  import { untrack } from 'svelte'
+  import { Check, ChevronDown, LoaderCircle, Play, Square } from '@lucide/svelte'
   import { EMPTY_SEARCH } from '../copy.ts'
+  import { createSoundPreview } from '../soundPreview.svelte.ts'
+  import IconButton from './IconButton.svelte'
   import Modal from './Modal.svelte'
   import SearchList from './SearchList.svelte'
   import type { PickerOption } from '../picker'
@@ -30,6 +33,12 @@
   const optionText = (option: PickerOption) =>
     [option.label, option.group, option.description].filter(Boolean).join(' ')
   const optionKey = (option: PickerOption) => String(option.value)
+  const preview = createSoundPreview()
+  const previewKey = (option: PickerOption) => 'picker:' + option.value
+
+  $effect(() => {
+    if (!open) untrack(() => preview.stop())
+  })
 
   function choose(option: PickerOption) {
     if (option.disabled) return
@@ -57,6 +66,8 @@
     <SearchList items={options} itemKey={optionKey} text={optionText} active={open}
                 {noun} {emptyMessage}>
       {#snippet item(option)}
+        {@const state = option.preview ? preview.stateFor(previewKey(option)) : 'idle'}
+        {@const loadingKey = preview.loadingKey()}
         <li class="row picker-item">
           <button type="button" class="picker-row"
                   aria-current={option.value === value ? 'true' : undefined}
@@ -69,6 +80,22 @@
             </span>
             {#if option.value === value}<Check aria-hidden="true" />{/if}
           </button>
+          {#if option.preview}
+            <IconButton class="preview-button"
+                        label={(state === 'playing' ? 'Stop preview of ' : 'Preview ') + option.label}
+                        pressed={state === 'playing'}
+                        disabled={state !== 'playing'
+                          && loadingKey !== '' && loadingKey !== previewKey(option)}
+                        onclick={() => option.preview && preview.toggle(previewKey(option), option.preview)}>
+              {#if state === 'loading'}
+                <LoaderCircle class="spinner" aria-hidden="true" />
+              {:else if state === 'playing'}
+                <Square aria-hidden="true" />
+              {:else}
+                <Play aria-hidden="true" />
+              {/if}
+            </IconButton>
+          {/if}
         </li>
       {/snippet}
     </SearchList>
