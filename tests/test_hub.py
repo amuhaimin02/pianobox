@@ -10,6 +10,7 @@ import shutil
 import socket
 import struct
 import subprocess
+import sys
 import threading
 import tarfile
 import tempfile
@@ -3348,6 +3349,85 @@ class AudioSleepHelperTest(unittest.TestCase):
             self.assertEqual(audio_sleep.wait_for_wake(
                 listener, [], lambda: True, lambda: False, 1.0), "hub")
             thread.join(timeout=1)
+
+    def test_dead_midi_listener_is_respawned_until_it_wakes(self):
+        # The first amidi exits at once, as when the device is still busy
+        # while the sequencer subscription is released; the respawn must
+        # still deliver the wake instead of waiting forever.
+        spawns = []
+
+        def fake_spawn(device):
+            spawns.append(device)
+            if len(spawns) == 1:
+                script = "import sys; sys.exit(1)"
+            else:
+                script = ("import sys, time; time.sleep(0.2);"
+                          "sys.stdout.write('\\n90 3C 64'); sys.stdout.flush(); time.sleep(5)")
+            process = subprocess.Popen([sys.executable, "-c", script],
+                                       stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                                       bufsize=0)
+            process.pianobox_device = device
+            return process
+
+        listeners = [fake_spawn("hw:9,0,0")]
+        self.addCleanup(audio_sleep.stop, listeners)
+        with patch.object(audio_sleep, "list_devices", return_value=["hw:9,0,0"]), \
+             patch.object(audio_sleep, "_spawn", fake_spawn):
+            result = audio_sleep.wait_for_wake(
+                None, listeners, lambda: True, lambda: False, 0.2, retry_delay=0.3)
+        self.assertEqual(result, "midi")
+        self.assertEqual(spawns, ["hw:9,0,0", "hw:9,0,0"])
+
+
+class EngineServiceHelperTest(unittest.TestCase):
+    def test_mixer_card_and_index(self):
+        self.assertEqual(engine_service.mixer_card("hw:CARD=CODEC,DEV=0"), "CODEC")
+        self.assertIsNone(engine_service.mixer_card("dummy"))
+        self.assertIsNone(engine_service.mixer_card(""))
+        cards = " 0 [PCH ]: HDA-Intel - HDA Intel PCH\n 1 [CODEC ]: USB - USB Audio\n"
+        self.assertEqual(engine_service.card_index("CODEC", cards), "1")
+        self.assertEqual(engine_service.card_index("Missing", cards), "Missing")
+
+    def test_playback_control_parsing(self):
+        text = ("Simple mixer control 'Mic',0\n"
+                "Simple mixer control 'PCM',0\n"
+                "Simple mixer control 'Master',1\n")
+        self.assertEqual(engine_service.playback_controls(text), ["Master", "PCM"])
+        self.assertTrue(engine_service.has_playback("Caps: pvolume pswitch\n"))
+        self.assertTrue(engine_service.has_playback("Playback channels: Front Left\n"))
+        self.assertFalse(engine_service.has_playback("Caps: cvolume cswitch\n"))
+
+    def test_set_output_muted_switches_the_playback_control(self):
+        calls = []
+
+        def fake_run(args, **_kwargs):
+            calls.append(args)
+            if "scontrols" in args:
+                stdout = ("Simple mixer control 'Master',0\n"
+                          "Simple mixer control 'Mic',0\n")
+            elif "get" in args:
+                stdout = "Caps: pvolume pswitch\nPlayback channels: Front Left, Front Right\n"
+            else:
+                stdout = ""
+            return subprocess.CompletedProcess(args, 0, stdout)
+
+        with patch.object(engine_service.shutil, "which", return_value="/usr/bin/amixer"), \
+             patch.object(engine_service.subprocess, "run", fake_run):
+            self.assertTrue(engine_service.set_output_muted("hw:CARD=CODEC,DEV=0", True))
+            self.assertTrue(engine_service.set_output_muted("hw:CARD=CODEC,DEV=0", False))
+        switched = [args for args in calls if "sset" in args]
+        self.assertEqual([args[-2:] for args in switched],
+                         [["Master", "mute"], ["Master", "unmute"]])
+
+    def test_set_output_muted_without_a_playback_control(self):
+        def fake_run(args, **_kwargs):
+            return subprocess.CompletedProcess(
+                args, 0, "Simple mixer control 'Mic',0\n")
+
+        with patch.object(engine_service.shutil, "which", return_value="/usr/bin/amixer"), \
+             patch.object(engine_service.subprocess, "run", fake_run):
+            self.assertFalse(engine_service.set_output_muted("hw:CARD=CODEC,DEV=0", True))
+            self.assertFalse(engine_service.set_output_muted("dummy", True))
 
 
 class BluetoothHelperTest(unittest.TestCase):

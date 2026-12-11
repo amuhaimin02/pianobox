@@ -6,6 +6,7 @@ import select
 import shutil
 import socket
 import subprocess
+import time
 
 AMIDI_DEVICE = re.compile(r"^(?:IO|I)\s+(\S+)\s+")
 
@@ -32,26 +33,37 @@ def list_devices():
     return parse_devices(result.stdout) if result.returncode == 0 else []
 
 
+def _spawn(device):
+    """Start one ``amidi -d`` reader for a hardware MIDI device."""
+    executable = shutil.which("amidi")
+    if not executable:
+        return None
+    stdbuf = shutil.which("stdbuf")
+    command = ([stdbuf, "-oL"] if stdbuf else []) + [executable, "-d", "-p", device]
+    try:
+        process = subprocess.Popen(
+            command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
+            env=os.environ | {"LC_ALL": "C"})
+    except OSError:
+        return None
+    # wait_for_wake respawns a listener that dies, e.g. because the device
+    # was still busy while JACK's sequencer subscription was released.
+    process.pianobox_device = device
+    return process
+
+
 def start(devices=None):
     """Spawn one blocking reader per hardware MIDI input.
 
     ``amidi -d`` ignores clock and active-sensing bytes, so a controller that
     keeps sending either cannot keep the box awake.
     """
-    executable = shutil.which("amidi")
-    if not executable:
-        return []
     devices = list_devices() if devices is None else devices
-    stdbuf = shutil.which("stdbuf")
     listeners = []
     for device in devices:
-        command = ([stdbuf, "-oL"] if stdbuf else []) + [executable, "-d", "-p", device]
-        try:
-            listeners.append(subprocess.Popen(
-                command, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, bufsize=0,
-                env=os.environ | {"LC_ALL": "C"}))
-        except OSError:
-            continue
+        process = _spawn(device)
+        if process is not None:
+            listeners.append(process)
     return listeners
 
 
@@ -123,18 +135,58 @@ def status_active(observed, last_notes=None, last_pedals=None):
     return active, notes, pedals
 
 
-def wait_for_wake(listener, listeners, running, probe_bluetooth, timeout=1.0):
+def wait_for_wake(listener, listeners, running, probe_bluetooth, timeout=1.0,
+                  retry_delay=2.0):
     """Block until the Hub, a MIDI device, or Bluetooth audio wants audio.
 
     ``probe_bluetooth`` is called at most once per ``timeout`` and should be
     cheap; the caller throttles the actual BlueALSA query.
+
+    A MIDI listener that exits is reported once and respawned, re-listing
+    devices each time. ``amidi`` opens its port non-blocking, so a listener
+    spawned while JACK's sequencer subscription is still being released
+    fails with EBUSY; without the respawn, MIDI could never wake the box
+    again during that sleep even though the Hub socket still worked.
     """
+    missing = set()
+    reported = set()
+    delay = retry_delay
+    next_retry = time.monotonic() + delay
+
+    def forget(process):
+        device = getattr(process, "pianobox_device", None)
+        if device is None:
+            return
+        missing.add(device)
+        if device not in reported:
+            reported.add(device)
+            print(f"MIDI wake listener for {device} exited "
+                  f"({process.poll()}); retrying while audio sleeps.", flush=True)
+
     while running():
         for process in list(listeners):
             if process.poll() is not None:
+                forget(process)
                 if process.stdout is not None:
                     process.stdout.close()
                 listeners.remove(process)
+        if time.monotonic() >= next_retry:
+            listed = list_devices()
+            wanted = set(listed) if listed else set(missing)
+            covered = {getattr(process, "pianobox_device", None)
+                       for process in listeners} - {None}
+            for device in sorted(wanted - covered):
+                process = _spawn(device)
+                if process is not None:
+                    listeners.append(process)
+            covered = {getattr(process, "pianobox_device", None)
+                       for process in listeners} - {None}
+            if wanted - covered:
+                delay = min(delay * 2, 30.0)
+            else:
+                missing -= wanted
+                delay = retry_delay
+            next_retry = time.monotonic() + delay
         streams = {process.stdout: process for process in listeners
                    if process.stdout is not None}
         watch = [listener] if listener is not None else []
@@ -164,6 +216,7 @@ def wait_for_wake(listener, listeners, running, probe_bluetooth, timeout=1.0):
                     except subprocess.TimeoutExpired:
                         process.kill()
                         process.wait()
+                forget(process)
                 stream.close()
                 listeners.remove(process)
         if probe_bluetooth():

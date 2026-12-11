@@ -493,12 +493,12 @@ keyboard is missing, reconnect it and select it there. For Bluetooth, check
 `systemctl status bluetooth bluealsa pianobox-bluetooth-agent`. If you forget
 the Hub PIN, run `sudo ./install.sh --pin` on the box and set a new one.
 
-If the speakers pop during reboot, lower the speaker or amplifier volume before
-testing. Compare **Settings → System → Restart services** with **Restart computer**.
-A pop during an engine restart can come from the audio device opening or closing
-its stream. A pop only during a computer restart can also come from the audio
-device or amplifier resetting. If it persists, note the output device model and
-which restart triggers it.
+If the speakers pop when audio wakes or during reboot, lower the speaker or
+amplifier volume before testing. Compare **Settings → System → Restart services**
+with **Restart computer**. PianoBox mutes the output's playback mixer control
+around stream opening and closing where the device exposes one, so a remaining
+pop usually comes from the device or amplifier powering up. If it persists,
+note the output device model and which restart triggers it.
 
 If `http://<name>.local` does not open, check `hostname -s` and
 `systemctl status avahi-daemon` on the box. The installer prints the name Avahi

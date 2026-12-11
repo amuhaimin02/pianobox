@@ -3,9 +3,11 @@
 import json
 import os
 import re
+import shutil
 import signal
 import subprocess
 import time
+from pathlib import Path
 
 try:
     import dbus
@@ -159,6 +161,82 @@ def playback_outputs(*, refresh=False):
     return outputs
 
 
+MIXER_CARD = re.compile(r"CARD=([^,]+)")
+MIXER_CONTROL = re.compile(r"^Simple mixer control '(.+)',\d+\s*$")
+MIXER_PREFERRED = ("Master", "PCM", "Front", "Playback", "Front Playback",
+                   "Host Playback", "Speaker", "Headphone", "Line Out",
+                   "Line-Out", "Digital")
+
+
+def mixer_card(output):
+    """Return the ALSA card identifier from an output ID, if it has one."""
+    match = MIXER_CARD.search(output or "")
+    return match.group(1) if match else None
+
+
+def card_index(card, text):
+    """Map a card identifier to its index using ``/proc/asound/cards`` text."""
+    for line in text.splitlines():
+        match = re.match(r"\s*(\d+) \[([^\s\]]+)\s*\]:", line)
+        if match and match.group(2) == card:
+            return match.group(1)
+    return card
+
+
+def playback_controls(text):
+    """Return preferred playback mixer controls from ``amixer scontrols``."""
+    names = [match.group(1) for line in text.splitlines()
+             if (match := MIXER_CONTROL.match(line))]
+    return [name for name in MIXER_PREFERRED if name in names]
+
+
+def has_playback(text):
+    """Whether ``amixer get`` output describes a playback control."""
+    if "Playback channels" in text:
+        return True
+    match = re.search(r"^Caps: (.+)$", text, re.MULTILINE)
+    return bool(match and any(token.startswith("p") for token in match.group(1).split()))
+
+
+def set_output_muted(output, muted):
+    """Best-effort hardware mute around opening or closing the audio stream.
+
+    Many interfaces pop when their stream opens after the device has powered
+    down in audio sleep. Muting a playback mixer control before JACK starts
+    and unmuting once the engine runs silently avoids that where the device
+    exposes such a control; devices without one are left alone. Returns
+    whether a control was actually switched.
+    """
+    card = mixer_card(output)
+    amixer = shutil.which("amixer") if card else None
+    if not card or not amixer:
+        return False
+    try:
+        cards = Path("/proc/asound/cards").read_text()
+    except OSError:
+        cards = ""
+    card = card_index(card, cards)
+    env = os.environ | {"LC_ALL": "C"}
+    try:
+        listing = subprocess.run([amixer, "-c", card, "scontrols"], capture_output=True,
+                                 text=True, timeout=2, env=env)
+        if listing.returncode != 0:
+            return False
+        for name in playback_controls(listing.stdout):
+            info = subprocess.run([amixer, "-c", card, "get", name], capture_output=True,
+                                  text=True, timeout=2, env=env)
+            if info.returncode != 0 or not has_playback(info.stdout):
+                continue
+            result = subprocess.run(
+                [amixer, "-c", card, "sset", name, "mute" if muted else "unmute"],
+                capture_output=True, text=True, timeout=2, env=env)
+            if result.returncode == 0:
+                return True
+    except (OSError, subprocess.TimeoutExpired):
+        return False
+    return False
+
+
 def bluetooth_enabled():
     """Honour the installer's choice; a missing value means enabled."""
     return os.environ.get("PIANOBOX_BLUETOOTH", "1") != "0"
@@ -248,6 +326,8 @@ def main():
     last_inputs = []
     last_midi_input = ""
     midi_wake = []
+    awaiting_unmute = ""
+    engine_started_at = 0.0
     wake_path = RUNTIME / "wake.sock"
     wake_path.unlink(missing_ok=True)
     wake_listener = None
@@ -276,6 +356,8 @@ def main():
                 stop(midi_bridge)
                 stop(bridge)
                 stop(engine)
+                if set_output_muted(selected or output, True):
+                    awaiting_unmute = selected or output
                 stop(jack)
                 bridge = None
                 bridge_device = None
@@ -311,6 +393,8 @@ def main():
             if attached:
                 message = "Audio is starting…"
                 if jack is None and now >= retry_at:
+                    if awaiting_unmute != output and set_output_muted(output, True):
+                        awaiting_unmute = output
                     buffer = running_buffer or wanted["buffer"]
                     periods = running_periods or wanted["periods"]
                     driver = (["-d", "dummy", "-r", "48000", "-p", str(buffer)] if dummy else
@@ -323,8 +407,15 @@ def main():
                 if jack and (engine is None or engine.poll() is not None) and now >= retry_at - 3:
                     engine = subprocess.Popen([RELEASE / "bin/pianobox-engine", RUNTIME, STATE, RELEASE / "assets"],
                                               env=env)
+                    engine_started_at = now
             audio_online = bool(jack and jack.poll() is None
                                 and engine and engine.poll() is None)
+            if awaiting_unmute and audio_online and now >= engine_started_at + 1.0:
+                # The engine has been running silently long enough for its
+                # output ports to connect; opening the hardware mute now
+                # keeps the stream-open pop out of the speakers.
+                set_output_muted(awaiting_unmute, False)
+                awaiting_unmute = ""
             if audio_online and configured and midi_bridge is None and now >= midi_probe_at:
                 # The native probe supplies a simulated BlueZ bus for dummy mode.
                 midi_available = dummy or bluetooth.adapter_available()
@@ -454,6 +545,8 @@ def main():
                         stop(midi_bridge)
                         stop(bridge)
                         stop(engine)
+                        if set_output_muted(selected or output, True):
+                            awaiting_unmute = selected or output
                         stop(jack)
                         midi_bridge = bridge = engine = jack = None
                         bridge_device = None
