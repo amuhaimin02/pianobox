@@ -280,13 +280,13 @@
   overflow-wrap: anywhere;
 }
 .status-link {
-  flex: none; color: currentColor; font-size: .82rem; font-weight: var(--weight-bold);
+  flex: none; color: currentColor; font-size: .82rem; font-weight: var(--weight-bold); line-height: 1.35;
   text-decoration: underline; text-underline-offset: .18em;
 }
 .status-link:hover, .status-link:focus-visible { color: var(--ink); }
 .status-link:focus-visible { outline-color: currentColor; }
 .status-button {
-  padding: 0; border: 0; background: none; color: currentColor; cursor: pointer;
+  min-height: 0; padding: 0; border: 0; background: none; color: currentColor; cursor: pointer;
   font-family: inherit;
 }
 .status-button:disabled { cursor: default; opacity: .6; }
