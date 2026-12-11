@@ -183,7 +183,9 @@ recording** stops and drops the take after confirmation.
 - **Auto-record** keeps the **last two minutes** of playing in memory.
   **Preview** plays it with the current selection at Recording playback
   volume. **Save recording** creates a take named
-  `Auto-record <date, 12-hour time>` (for example, `Auto-record 8 Dec, 3:45 PM`).
+  `Auto-record - <date> - <12-hour time>` (for example,
+  `Auto-record - Dec 8, 2026 - 3:45 PM`); ordinary takes are named the same
+  way with a `Recording -` prefix.
   The buffer resets when the engine restarts.
 - **Download** offers **MIDI**, **WAV**, and **MP3**. MIDI exports directly;
   WAV and MP3 are prepared offline using the saved sound for takes up to two

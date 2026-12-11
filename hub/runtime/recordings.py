@@ -57,12 +57,16 @@ def clock_label(moment):
     return f"{hour}:{moment.minute:02d} {'AM' if moment.hour < 12 else 'PM'}"
 
 
+def date_time_label(moment):
+    return f"{MONTHS[moment.month - 1]} {moment.day}, {moment.year} - {clock_label(moment)}"
+
+
 def default_name(created, sound=""):
     try:
         moment = datetime.fromtimestamp(int(created))
     except (OSError, OverflowError, TypeError, ValueError):
         moment = datetime.now()
-    label = f"Recording · {moment.day} {MONTHS[moment.month - 1]}, {clock_label(moment)}"
+    label = f"Recording - {date_time_label(moment)}"
     return label
 
 
@@ -71,7 +75,7 @@ def auto_record_name(created):
         moment = datetime.fromtimestamp(int(created))
     except (OSError, OverflowError, TypeError, ValueError):
         moment = datetime.now()
-    return f"Auto-record {moment.day} {MONTHS[moment.month - 1]}, {clock_label(moment)}"
+    return f"Auto-record - {date_time_label(moment)}"
 
 
 def date_label(created):
@@ -79,7 +83,7 @@ def date_label(created):
         moment = datetime.fromtimestamp(int(created))
     except (OSError, OverflowError, TypeError, ValueError):
         return ""
-    return f"{moment.day} {MONTHS[moment.month - 1]}, {clock_label(moment)}"
+    return date_time_label(moment)
 
 
 def _valid_status(value):

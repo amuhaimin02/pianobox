@@ -3813,9 +3813,10 @@ class RecordingHelperTest(unittest.TestCase):
     def test_names_and_size_estimate(self):
         self.assertEqual(recordings.download_name("My / take", "mid"), "My _ take.mid")
         afternoon = int(datetime(2026, 12, 8, 15, 45).timestamp())
-        self.assertEqual(recordings.default_name(afternoon), "Recording · 8 Dec, 3:45 PM")
-        self.assertEqual(recordings.auto_record_name(afternoon), "Auto-record 8 Dec, 3:45 PM")
-        self.assertEqual(recordings.date_label(afternoon), "8 Dec, 3:45 PM")
+        self.assertEqual(recordings.default_name(afternoon), "Recording - Dec 8, 2026 - 3:45 PM")
+        self.assertEqual(recordings.auto_record_name(afternoon),
+                         "Auto-record - Dec 8, 2026 - 3:45 PM")
+        self.assertEqual(recordings.date_label(afternoon), "Dec 8, 2026 - 3:45 PM")
         midnight = int(datetime(2026, 12, 8, 0, 5).timestamp())
-        self.assertEqual(recordings.date_label(midnight), "8 Dec, 12:05 AM")
+        self.assertEqual(recordings.date_label(midnight), "Dec 8, 2026 - 12:05 AM")
         self.assertEqual(recordings.wav_size(60), int(63 * 48000 * 2 * 3))

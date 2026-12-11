@@ -963,10 +963,11 @@ export function demoApi() {
       recordingOffset = Math.max(0, Math.min(snapshot.duration, Number(data.position) || 0))
       recordingAt = now()
     } else if (action === 'auto-record' && subaction === 'save') {
-      const label = new Date().toLocaleString(undefined, {
-        day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit', hour12: true,
+      const moment = new Date()
+      const date = moment.toLocaleDateString('en-US', {
+        month: 'short', day: 'numeric', year: 'numeric',
       })
-      recordings.unshift(newTake('Auto-record ' + label, 120))
+      recordings.unshift(newTake('Auto-record - ' + date + ' - ' + clock(moment.getTime() / 1000), 120))
     } else if (action === 'auto-record' && subaction === 'play') {
       recordingPlayback = { id: 'auto_record', session: String(++playbackSession), duration: 120, error: '', loading: false }
       recordingOffset = 0
