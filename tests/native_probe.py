@@ -311,11 +311,15 @@ def exercise_recording_transport(state, send):
         "next past the last recording wrapped with loop on"
     assert state.engine("record-play", id=other, selection=selection)["ok"]
     wait_take(other)
+    until(lambda: not playback()["loading"])
     # Manual next still moves between takes with loop on.
-    assert state.engine("recording-next")["ok"]
+    result = state.engine("recording-next")
+    assert result["ok"], (result, playback())
     wait_take(take)
+    until(lambda: not playback()["loading"])
     assert state.engine("recording-previous")["ok"]
     wait_take(other)
+    until(lambda: not playback()["loading"])
     # With loop on the current take repeats when it ends.
     assert state.engine("recording-seek", position=3.8)["ok"]
     until(lambda: playing_take() and playing_take()["id"] == other
