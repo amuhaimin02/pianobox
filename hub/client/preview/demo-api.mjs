@@ -510,7 +510,7 @@ export function demoApi() {
         track_next: [{ kind: 'key', value: 105 }],
         panic: [{ kind: 'key', value: 107 }],
       },
-      pedal_functions: { 64: 'sustain', 66: 'sostenuto', 67: 'soft' },
+      pedal_functions: { 64: 'sustain', 66: 'sostenuto', 67: 'una_corda' },
     },
     velocity: { mode: 'split', white: curve(), black: [[32, 34], [64, 65], [96, 99]], bass_treble: 0 },
   }
@@ -810,7 +810,7 @@ export function demoApi() {
     }
     if (path === '/settings/controls') return {
       controls: settings.controls, presets: presetsPayload(), actions: acts, pedals,
-      functions: [['sustain', 'Sustain'], ['sostenuto', 'Sostenuto'], ['soft', 'Soft pedal'], ['none', 'None']],
+      functions: [['una_corda', 'Una corda'], ['sostenuto', 'Sostenuto'], ['sustain', 'Sustain'], ['none', 'None']],
     }
     if (path === '/settings/velocity') return settings.velocity
     if (path === '/volumes') return volumes

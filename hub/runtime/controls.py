@@ -17,6 +17,7 @@ PEDAL_FUNCTIONS = (
     ("una_corda", "Una corda"),
     ("sostenuto", "Sostenuto"),
     ("sustain", "Sustain"),
+    ("none", "None"),
 )
 PEDAL_FUNCTION_VALUES = {value for value, _ in PEDAL_FUNCTIONS}
 DEFAULT_PEDAL_FUNCTIONS = {"67": "una_corda", "66": "sostenuto", "64": "sustain"}
@@ -262,7 +263,7 @@ def validate_controls(controls):
     if set(controls["pedal_functions"]) != set(DEFAULT_PEDAL_FUNCTIONS):
         raise ValueError("Choose a function for each pedal.")
     if any(value not in PEDAL_FUNCTION_VALUES for value in controls["pedal_functions"].values()):
-        raise ValueError("Choose una corda, sostenuto, or sustain for each pedal.")
+        raise ValueError("Choose una corda, sostenuto, sustain, or none for each pedal.")
 
 
 def parse_trigger_list(data, name):

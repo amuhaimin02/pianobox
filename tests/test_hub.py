@@ -1644,6 +1644,20 @@ class HubTest(unittest.TestCase):
         published = json.loads(state.SNAPSHOT.read_text())
         self.assertEqual(published["controls"]["pedal_functions"], functions)
 
+    def test_pedal_functions_can_be_none(self):
+        functions = {"64": "none", "66": "sostenuto", "67": "una_corda"}
+        response = self.client.patch("/settings/controls",
+                                     json=self.control_payload(pedal_functions=functions))
+        self.assertEqual(response.status_code, 200)
+        with state.database() as db:
+            values = state.settings(db)
+        self.assertEqual(values["controls"]["pedal_functions"], functions)
+        published = json.loads(state.SNAPSHOT.read_text())
+        self.assertEqual(published["controls"]["pedal_functions"], functions)
+        # Normalizing a saved value keeps "none" instead of falling back.
+        self.assertEqual(controls.normalize_controls(values["controls"])["pedal_functions"],
+                         functions)
+
     def test_performance_default_follows_board(self):
         self.assertEqual(performance.default_polyphony("Raspberry Pi 4 Model B Rev 1.5"), 32)
         self.assertEqual(performance.default_polyphony("Raspberry Pi 400 Rev 1.0"), 32)

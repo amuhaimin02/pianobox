@@ -43,6 +43,8 @@ inline PedalFunction pedal_function(json_object* value) {
         return PedalFunction::UnaCorda;
     if (name == "sostenuto")
         return PedalFunction::Sostenuto;
+    if (name == "none")
+        return PedalFunction::None;
     return PedalFunction::Sustain;
 }
 

@@ -280,6 +280,7 @@ enum class PedalFunction : int {
     UnaCorda = 0,
     Sostenuto = 1,
     Sustain = 2,
+    None = 3,
 };
 
 constexpr unsigned MaxControlInputs = 128;
@@ -339,6 +340,7 @@ inline unsigned pedal_function_cc(PedalFunction function) {
     case PedalFunction::Sostenuto:
         return 66;
     case PedalFunction::Sustain:
+    case PedalFunction::None:
         return 64;
     }
     return 64;
