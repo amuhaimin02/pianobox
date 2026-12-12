@@ -1,3 +1,14 @@
+## [0.4.0]
+
+### Changed
+
+- The confirmation sounds (cues) have been replaced with new short sounds.
+
+### Fixed
+
+- Fixed the output being left muted when audio comes back online, for example after powering off while audio was sleeping, so sound returns on its own.
+- Fixed the unplayed side of the track waveform showing white instead of the accent color at 1× and 2× zoom.
+
 ## [0.3.0]
 
 ### Added

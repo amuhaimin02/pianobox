@@ -820,7 +820,7 @@ export function demoApi() {
     if (path === '/settings') return { settings }
     if (path === '/setup') return settings.setup
     if (path === '/system') return {
-      version: '0.3.0', hostname: 'pianobox', model: 'Raspberry Pi 5 Model B Rev 1.0',
+      version: '0.4.0', hostname: 'pianobox', model: 'Raspberry Pi 5 Model B Rev 1.0',
       os: 'Debian GNU/Linux 13 (trixie)', kernel: '6.12.34+rpt-rpi-2712',
       uptime: 13092, addresses: ['192.168.1.42', 'fe80::42:1ff:fe23:9b1a'],
       control: true,
