@@ -221,6 +221,10 @@ def start_pairing(seconds=PAIRING_SECONDS):
     adapter_path, adapter = _adapter(objects)
     if not bool(adapter.get("Powered", False)):
         _set(bus, adapter_path, "Powered", dbus.Boolean(True))
+    # A dongle reset (power cycle, firmware reload) can restore the
+    # controller's firmware name, e.g. RTK_BT_5.0, over the configured one.
+    if str(adapter.get("Alias") or adapter.get("Name") or "") != ADAPTER_NAME:
+        _set(bus, adapter_path, "Alias", dbus.String(ADAPTER_NAME))
     _set(bus, adapter_path, "DiscoverableTimeout", dbus.UInt32(seconds))
     _set(bus, adapter_path, "PairableTimeout", dbus.UInt32(seconds))
     _set(bus, adapter_path, "Discoverable", dbus.Boolean(True))

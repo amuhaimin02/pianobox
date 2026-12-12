@@ -25,7 +25,7 @@ pianobox_packages=(
   python3-flask python3-libarchive-c x42-plugins xz-utils
 )
 pianobox_bluetooth_packages=(
-  bluez bluez-alsa-utils bluez-tools libasound2-plugins python3-dbus
+  bluez bluez-alsa-utils libasound2-plugins python3-dbus python3-gi
 )
 pianobox_mdns_packages=(
   avahi-daemon

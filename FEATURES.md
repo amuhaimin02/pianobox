@@ -238,7 +238,10 @@ support is unavailable, with the controls disabled.
   control. The page offers power, a **Pair**/**Stop pairing**/**Disconnect**
   button (disconnecting asks for confirmation first), and a
   remembered device list with **Remove pairing**. Bluetooth audio is for
-  playback and adds latency.
+  playback and adds latency. Pairing is accepted only during the two-minute
+  window started with **Pair**, or to renew a device that is already paired;
+  there is nothing to confirm on the box. An older device that asks for a PIN
+  during pairing uses `0000`.
 - When the connected device reports its playback, the Bluetooth page shows
   the current track title, playback time, and a position slider, with **Previous**, **Rewind**, **Play/Pause**, **Fast forward**, and
   **Next** controls for that device's playback. These controls act on the
@@ -248,9 +251,13 @@ support is unavailable, with the controls disabled.
   placeholder when nothing is playing), the page shows **Nothing playing**
   instead of a title.
 - **PianoBox MIDI** is the BLE MIDI service available while Bluetooth is on.
-  It is not started when Bluetooth support was disabled at install or when
-  BlueZ has no Bluetooth adapter, so an unavailable adapter does not retry in
-  the background. The two-minute pairing window covers both services. A MIDI app can
+  It advertises as PianoBox MIDI whenever Bluetooth is on, including outside
+  the pairing window, while the classic adapter name stays PianoBox Audio.
+  A device list may therefore show both names for the same box: PianoBox
+  Audio for music playback, PianoBox MIDI for a MIDI app. It is not started
+  when Bluetooth support was disabled at install or when BlueZ has no
+  Bluetooth adapter, so an unavailable adapter does not retry in the
+  background. The two-minute pairing window covers both services. A MIDI app can
   receive physical USB piano keys and pedals, send MIDI to play the active
   sound, or use both directions. Local USB sound is muted while an app receives
   the piano's MIDI. Outbound MIDI uses the physical keys. App input uses the
@@ -418,8 +425,9 @@ From `deploy/dependencies.sh`, apt-installed when missing:
   gunicorn jackd2 lame libasound2-dev libglib2.0-dev libjack-jackd2-dev
   libjson-c-dev liblilv-dev libsndfile1-dev librubberband-dev pkg-config
   polkitd python3 python3-flask python3-libarchive-c x42-plugins xz-utils`.
-- **With Bluetooth enabled:** `bluez bluez-alsa-utils bluez-tools
-  libasound2-plugins python3-dbus`. `libasound2-plugins` is Bluetooth-only: it
+- **With Bluetooth enabled:** `bluez bluez-alsa-utils
+  libasound2-plugins python3-dbus python3-gi` (the last two run the Hub's
+  Bluetooth control and the pairing agent). `libasound2-plugins` is Bluetooth-only: it
   provides the ALSA `type jack` PCM (`pianobox_bt`) that `bluealsa-aplay`
   writes to; the main engine path needs only the `libasound2` core library.
 - **With mDNS enabled:** `avahi-daemon`.
@@ -504,8 +512,8 @@ after three attempts, and restarts the worker process if a job ignores
 cancellation entirely. The message shown is "The operation stopped
 responding and was stopped. Try again."
 
-Bluetooth units (`bt-agent`, the setup script) exist only when Bluetooth was
-installed. Output, buffer, or period changes restart the engine; polyphony
+Bluetooth units (the pairing agent, the setup script) exist only when
+Bluetooth was installed. Output, buffer, or period changes restart the engine; polyphony
 changes reload the active sound; the metronome stops on engine restart or
 reboot (its settings persist) and Auto-record resets on engine restart.
 
@@ -556,7 +564,9 @@ journalctl -u pianobox-engine.service -b
 
 If audio is offline, open **Settings → Devices** and check the output. If the
 keyboard is missing, reconnect it and select it there. For Bluetooth, check
-`systemctl status bluetooth bluealsa pianobox-bluetooth-agent`. If you forget
+`systemctl status bluetooth bluealsa pianobox-bluetooth-agent` and, for a
+pairing that fails, `journalctl -u pianobox-bluetooth-agent.service` on the
+box. If you forget
 the Hub PIN, run `sudo ./install.sh --pin` on the box and set a new one.
 
 If the speakers pop when audio wakes or during reboot, lower the speaker or

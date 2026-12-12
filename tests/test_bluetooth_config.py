@@ -26,7 +26,8 @@ class BluetoothConfigTest(unittest.TestCase):
 AutoEnable = true
 """
         updated = bluetooth_config.configure(text)
-        self.assertIn("[General]\nName = PianoBox Audio\nClass = 0x200414\n", updated)
+        self.assertIn("[General]\nName = PianoBox Audio\nClass = 0x200414\n"
+                      "JustWorksRepairing = confirm\n", updated)
         self.assertIn("#Name = BlueZ\n#Class = 0x000100", updated)
         self.assertIn("[Policy]\nAutoEnable = true", updated)
 
@@ -40,13 +41,15 @@ Class = 0x000100
         updated = bluetooth_config.configure(text)
         self.assertIn("Name = PianoBox Audio", updated)
         self.assertIn("Class = 0x200414", updated)
+        self.assertIn("JustWorksRepairing = confirm", updated)
         self.assertNotIn("Name = Something else", updated)
         self.assertNotIn("Class = 0x000100", updated)
         self.assertIn("DiscoverableTimeout = 120", updated)
 
     def test_creates_general_section(self):
         updated = bluetooth_config.configure("[Policy]\nAutoEnable = true\n")
-        self.assertTrue(updated.startswith("[General]\nName = PianoBox Audio\nClass = 0x200414\n"))
+        self.assertTrue(updated.startswith(
+            "[General]\nName = PianoBox Audio\nClass = 0x200414\nJustWorksRepairing = confirm\n"))
         self.assertIn("[Policy]\nAutoEnable = true", updated)
 
     def test_is_idempotent(self):
@@ -59,6 +62,7 @@ Class = 0x000100
 [General]
 Name = PianoBox Audio
 Class = 0x200414
+JustWorksRepairing = confirm
 DiscoverableTimeout = 120
 
 [Policy]

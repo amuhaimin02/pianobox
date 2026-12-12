@@ -15,7 +15,10 @@ import tempfile
 from pathlib import Path
 
 SECTION = "General"
-IDENTITY = (("Name", "PianoBox Audio"), ("Class", "0x200414"))
+# JustWorksRepairing=confirm lets an already-paired device renew a lost bond
+# through the agent; the default makes bluetoothd reject that outright.
+IDENTITY = (("Name", "PianoBox Audio"), ("Class", "0x200414"),
+            ("JustWorksRepairing", "confirm"))
 
 
 def _section_bounds(lines):

@@ -174,6 +174,9 @@ def exercise(state, send, bluez, bus):
     bluez.bond()
     bluez.adapter.pairable(False)
     wait(lambda: bluez.adapter.advertisement and bluez.adapter.advertisement[1].endswith("_reconnect"))
+    reconnect, = call(bus, *bluez.adapter.advertisement, PROPERTIES, "GetAll", "org.bluez.LEAdvertisement1")
+    assert reconnect["LocalName"] == "PianoBox MIDI"
+    assert reconnect["ServiceUUIDs"] == [SERVICE]
     with acquire(bus, application, "AcquireNotify") as outbound, \
          acquire(bus, application, "AcquireWrite") as inbound:
         outbound.setblocking(False)

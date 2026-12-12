@@ -73,11 +73,16 @@ constexpr char DiscoveryXml[] = R"(
   <property name="LocalName" type="s" access="read"/>
 </interface></node>)";
 
+// The reconnect advertisement carries the same name and service as the
+// discovery one; without a local name, scanners fall back to the
+// controller's firmware name (RTK_BT_5.0 on Realtek dongles) for this side.
 constexpr char ReconnectXml[] = R"(
 <node><interface name="org.bluez.LEAdvertisement1">
   <method name="Release"/>
   <property name="Type" type="s" access="read"/>
   <property name="Discoverable" type="b" access="read"/>
+  <property name="ServiceUUIDs" type="as" access="read"/>
+  <property name="LocalName" type="s" access="read"/>
 </interface></node>)";
 
 struct QueuedMessage {

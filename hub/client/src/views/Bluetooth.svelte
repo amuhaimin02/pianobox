@@ -104,7 +104,8 @@
         disconnectOpen = true
       } else {
         await change('pair')
-        inform('Pairing started. Visible to other devices for 2 minutes.')
+        inform('Pairing started. Visible to other devices for 2 minutes. '
+          + 'If asked for a PIN, enter 0000.')
       }
     } catch (error) {
       problem(error)

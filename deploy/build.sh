@@ -130,6 +130,7 @@ fi
 
 install -d -- "$stage/"{assets,hub,lib,licenses,units}
 install -m 0755 -- "$sfizz_sdk/bin/sfizz_render" "$stage/bin/"
+install -m 0755 -- "$project/deploy/bluetooth_agent.py" "$stage/bin/pianobox-bluetooth-agent"
 cp -a -- "$sfizz_sdk/lib/"libsfizz.so* "$stage/lib/"
 install -m 0644 -- "$project/assets/"cue_{info,success,error}.wav "$stage/assets/"
 install -m 0644 -- "$project/assets/Metronomes.zip" "$stage/assets/"

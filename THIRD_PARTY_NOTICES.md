@@ -100,11 +100,12 @@ below are as packaged by Debian 13.
   packaged) and Gunicorn (`gunicorn`, MIT) — the Hub's HTTP API and server.
 - SQLite (`libsqlite3-0`, public-domain dedication), used through Python's
   standard-library `sqlite3` — the shared Hub/worker database.
-- D-Bus and dbus-python (`python3-dbus`) — Bluetooth control over the system
+- D-Bus and dbus-python (`python3-dbus`), with PyGObject (`python3-gi`) for
+  the pairing agent's GLib main loop — Bluetooth control over the system
   bus; polkitd mediates the Hub's privileged restart/reboot/power-off actions.
-- BlueZ (`bluez`, GPL-2.0-or-later as packaged), BlueALSA
-  (`bluez-alsa-utils`), and bluez-tools — Bluetooth audio and MIDI, when the
-  installer option is enabled.
+- BlueZ (`bluez`, GPL-2.0-or-later as packaged) and BlueALSA
+  (`bluez-alsa-utils`) — Bluetooth audio and MIDI, when the installer option
+  is enabled.
 - Avahi (`avahi-daemon`) — publishing the Hub as `http://<hostname>.local`,
   when the installer option is enabled.
 

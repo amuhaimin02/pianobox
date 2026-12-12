@@ -15,6 +15,7 @@ import threading
 import tarfile
 import tempfile
 import time
+import types
 import unittest
 import wave
 import zipfile
@@ -1430,6 +1431,29 @@ class HubTest(unittest.TestCase):
         self.assertEqual(titles["/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/player0"], "")
         self.assertEqual(titles["/org/bluez/hci0/dev_11_22_33_44_55_66/player0"], "")
         self.assertEqual(titles["/org/bluez/hci0/dev_22_33_44_55_66_77/player0"], "Song")
+
+    def test_bluetooth_start_pairing_restores_adapter_name(self):
+        # A dongle reset can restore the controller's firmware name
+        # (RTK_BT_5.0); starting pairing must put PianoBox Audio back.
+        fake_dbus = types.SimpleNamespace(
+            Boolean=lambda value: value, UInt32=lambda value: value,
+            String=lambda value: value)
+        for adapter, sets_alias in (
+                ({"Powered": True, "Alias": "RTK_BT_5.0"}, True),
+                ({"Powered": True, "Alias": "PianoBox Audio"}, False),
+                ({"Powered": True, "Name": "PianoBox Audio"}, False)):
+            objects = {"/org/bluez/hci0": {bluetooth.ADAPTER_INTERFACE: adapter}}
+            changes = []
+            with patch.object(bluetooth, "dbus", fake_dbus), \
+                    patch.object(bluetooth, "_bus", return_value=object()), \
+                    patch.object(bluetooth, "_objects", return_value=objects), \
+                    patch.object(bluetooth, "_set", side_effect=lambda bus, path, name,
+                                 value: changes.append((name, value))), \
+                    patch.object(bluetooth, "status", return_value={}):
+                bluetooth.start_pairing()
+            self.assertEqual(("Alias", "PianoBox Audio") in changes, sets_alias)
+            self.assertIn(("Discoverable", True), changes)
+            self.assertIn(("Pairable", True), changes)
 
     def test_control_service_bluetooth_media_shortcuts(self):
         with patch.object(control_service.bluetooth, "media_control") as control, \

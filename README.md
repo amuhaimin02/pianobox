@@ -250,6 +250,11 @@ Activate a virtualenv first if you use one.
   try a larger **Audio buffer** if the count keeps rising.
 - The `.local` address won't open: use the LAN address printed by the
   installer. Some networks block mDNS, which `.local` names rely on.
+- Bluetooth won't pair: in the Hub open **Bluetooth** and select **Pair**,
+  then choose **PianoBox Audio** on the device to stream music, or
+  **PianoBox MIDI** inside a MIDI app. The same box can appear under both
+  names because they are its two Bluetooth services. Some older devices ask
+  for a PIN during pairing; enter `0000`.
 - Forgot the Hub PIN: run `sudo ./install.sh --pin` on the box to set a
   new one.
 
