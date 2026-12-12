@@ -3729,6 +3729,27 @@ class EngineServiceHelperTest(unittest.TestCase):
         self.assertEqual([args[-2:] for args in switched],
                          [["Master", "mute"], ["Master", "unmute"]])
 
+    def test_should_unmute_once_audio_is_online(self):
+        # A fresh audio run unmutes once the engine has settled, even
+        # though the pre-stream mute may have failed (or ALSA state
+        # restored a muted output before the supervisor started).
+        self.assertFalse(engine_service.should_unmute(False, False, 10.0, 5.0))
+        self.assertFalse(engine_service.should_unmute(True, False, 5.5, 5.0))
+        self.assertTrue(engine_service.should_unmute(True, False, 6.0, 5.0))
+        self.assertFalse(engine_service.should_unmute(True, True, 10.0, 5.0))
+
+    def test_set_output_muted_logs_a_failed_listing(self):
+        def fake_run(args, **_kwargs):
+            return subprocess.CompletedProcess(args, 1, "", "cannot find card '0'")
+
+        output = io.StringIO()
+        with patch.object(engine_service.shutil, "which", return_value="/usr/bin/amixer"), \
+             patch.object(engine_service.subprocess, "run", fake_run), \
+             patch("sys.stdout", output):
+            self.assertFalse(engine_service.set_output_muted("hw:CARD=CODEC,DEV=0", False))
+        self.assertIn("Could not list mixer controls on card CODEC", output.getvalue())
+        self.assertIn("cannot find card '0'", output.getvalue())
+
     def test_set_output_muted_without_a_playback_control(self):
         def fake_run(args, **_kwargs):
             return subprocess.CompletedProcess(

@@ -201,6 +201,16 @@ def has_playback(text):
     return bool(match and any(token.startswith("p") for token in match.group(1).split()))
 
 
+def should_unmute(audio_online, unmuted, now, engine_started_at):
+    """Whether to open the hardware mute for the current audio run.
+
+    True once the engine has run long enough for its output ports to
+    connect, regardless of whether the pre-stream mute succeeded, so an
+    output left muted by restored ALSA state still recovers.
+    """
+    return bool(audio_online and not unmuted and now >= engine_started_at + 1.0)
+
+
 def set_output_muted(output, muted):
     """Best-effort hardware mute around opening or closing the audio stream.
 
@@ -224,6 +234,8 @@ def set_output_muted(output, muted):
         listing = subprocess.run([amixer, "-c", card, "scontrols"], capture_output=True,
                                  text=True, timeout=2, env=env)
         if listing.returncode != 0:
+            print(f"Could not list mixer controls on card {card}: "
+                  f"{(listing.stderr or '').strip()}", flush=True)
             return False
         for name in playback_controls(listing.stdout):
             info = subprocess.run([amixer, "-c", card, "get", name], capture_output=True,
@@ -235,7 +247,11 @@ def set_output_muted(output, muted):
                 capture_output=True, text=True, timeout=2, env=env)
             if result.returncode == 0:
                 return True
-    except (OSError, subprocess.TimeoutExpired):
+            print(f"Could not {'mute' if muted else 'unmute'} mixer control "
+                  f"{name} on card {card}: {(result.stderr or '').strip()}", flush=True)
+    except (OSError, subprocess.TimeoutExpired) as error:
+        print(f"Could not {'mute' if muted else 'unmute'} the output on card "
+              f"{card}: {error}", flush=True)
         return False
     return False
 
@@ -353,6 +369,7 @@ def main():
     last_midi_input = ""
     midi_wake = []
     awaiting_unmute = ""
+    unmuted = False
     engine_started_at = 0.0
     wake_path = RUNTIME / "wake.sock"
     wake_path.unlink(missing_ok=True)
@@ -421,6 +438,7 @@ def main():
                 if jack is None and now >= retry_at:
                     if awaiting_unmute != output and set_output_muted(output, True):
                         awaiting_unmute = output
+                    unmuted = False
                     buffer = running_buffer or wanted["buffer"]
                     periods = running_periods or wanted["periods"]
                     driver = (["-d", "dummy", "-r", "48000", "-p", str(buffer)] if dummy else
@@ -436,12 +454,16 @@ def main():
                     engine_started_at = now
             audio_online = bool(jack and jack.poll() is None
                                 and engine and engine.poll() is None)
-            if awaiting_unmute and audio_online and now >= engine_started_at + 1.0:
+            if should_unmute(audio_online, unmuted, now, engine_started_at):
                 # The engine has been running silently long enough for its
                 # output ports to connect; opening the hardware mute now
-                # keeps the stream-open pop out of the speakers.
-                set_output_muted(awaiting_unmute, False)
+                # keeps the stream-open pop out of the speakers. Attempt
+                # this for every audio run, even when the pre-stream mute
+                # failed, so an output restored muted (for example from
+                # ALSA state saved while audio slept) still recovers.
+                set_output_muted(awaiting_unmute or output, False)
                 awaiting_unmute = ""
+                unmuted = True
             if audio_online and configured and midi_bridge is None and now >= midi_probe_at:
                 # The native probe supplies a simulated BlueZ bus for dummy mode.
                 midi_available = dummy or bluetooth.adapter_available()
@@ -665,6 +687,10 @@ def main():
         stop(bridge)
         stop(engine)
         stop(jack)
+        if selected and not dummy:
+            # Leave the output open so ALSA state saved at shutdown does
+            # not restore a muted output at the next boot.
+            set_output_muted(selected, False)
 
 
 if __name__ == "__main__":

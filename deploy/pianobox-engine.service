@@ -1,6 +1,6 @@
 [Unit]
 Description=PianoBox audio and MIDI engine
-After=sound.target
+After=sound.target alsa-restore.service
 
 [Service]
 User=pianobox-engine
