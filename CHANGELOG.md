@@ -2,6 +2,7 @@
 
 ### Changed
 
+- Recording playback no longer advances to the next take when a take ends. The recording loop button is now simply Off (no loop) or On (repeat the current take when it ends); Previous and Next still move between takes manually.
 - The confirmation sounds (cues) have been replaced with new short sounds.
 
 ### Fixed

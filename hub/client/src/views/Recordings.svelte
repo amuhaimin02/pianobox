@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte'
-  import { Download, Mic, Pencil, Play, Repeat1, Repeat2, RepeatOff, RotateCcw, Save, Scissors, Square, X } from '@lucide/svelte'
+  import { Download, Mic, Pencil, Play, Repeat, RepeatOff, RotateCcw, Save, Scissors, Square, X } from '@lucide/svelte'
   import ConfirmButton from '../components/ConfirmButton.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
@@ -287,21 +287,19 @@
   function nextRecording() {
     void command('next')
   }
-  const loopMode = $derived(data.data?.settings.loop ?? 'off')
+  const loop = $derived(data.data?.settings.loop ?? false)
   const currentIndex = $derived(playback?.id
     ? recordings.findIndex(item => item.id === playback.id) : -1)
   const prevNextDisabled = $derived(!hub.status?.available || !recordings.length
     || commandBusy || recording || playback?.loading || playback?.id === 'auto_record')
   const previousDisabled = $derived(prevNextDisabled || (currentIndex === 0
-    && loopMode !== 'all' && position.position <= 3))
-  const nextDisabled = $derived(prevNextDisabled || (loopMode === 'off'
-    && currentIndex >= 0 && currentIndex >= recordings.length - 1))
+    && position.position <= 3))
+  const nextDisabled = $derived(prevNextDisabled
+    || (currentIndex >= 0 && currentIndex >= recordings.length - 1))
   const previousLabel = $derived(position.position > 3 ? 'Restart recording' : 'Previous recording')
-  const recordingLoopModes = ['off', 'one', 'all'] as const
-  function cycleLoop() {
+  function toggleLoop() {
     if (!data.data) return
-    const next = recordingLoopModes[(recordingLoopModes.indexOf(loopMode) + 1) % recordingLoopModes.length]
-    void saveSettings({ loop: next }).catch(problem)
+    void saveSettings({ loop: !loop }).catch(problem)
   }
   async function saveSettings(changes: Partial<RecordingSettings>) {
     await write('/recordings/settings', changes, 'PATCH')
@@ -505,17 +503,14 @@
                          onseekBy={seekBy} />
 
       <div class="recording-actions">
-        <button type="button" class="recording-loop" aria-pressed={loopMode !== 'off'}
+        <button type="button" class="recording-loop" aria-pressed={loop}
                 disabled={!data.data}
-                title={'Recording loop is ' + loopMode + '. Activate to change.'}
-                aria-label={'Recording loop ' + loopMode + ', activate to change'}
-                onclick={cycleLoop}>
-          {#if loopMode === 'one'}
-            <Repeat1 class="button-icon" aria-hidden="true" />
-            One
-          {:else if loopMode === 'all'}
-            <Repeat2 class="button-icon" aria-hidden="true" />
-            All
+                title={loop ? 'Turn recording loop off' : 'Turn recording loop on'}
+                aria-label={loop ? 'Recording loop on' : 'Recording loop off'}
+                onclick={toggleLoop}>
+          {#if loop}
+            <Repeat class="button-icon" aria-hidden="true" />
+            On
           {:else}
             <RepeatOff class="button-icon" aria-hidden="true" />
             Off

@@ -283,7 +283,7 @@ def exercise_recording_transport(state, send):
     def wait_take(identifier):
         until(lambda: (playing_take() or {}).get("id") == identifier)
 
-    recording_loop("off")
+    recording_loop(False)
     assert state.engine("record-play", id=take, selection=selection)["ok"]
     wait_take(take)
     assert not state.engine("recording-next")["ok"], \
@@ -302,17 +302,25 @@ def exercise_recording_transport(state, send):
           and playing_take()["position"] < 2.0)
     assert state.engine("recording-next")["ok"]
     wait_take(take)
-    recording_loop("all")
-    assert state.engine("recording-next")["ok"]
+    # With loop off a finished take stays put instead of advancing.
+    assert state.engine("recording-seek", position=3.8)["ok"]
+    until(lambda: not playback()["playing"])
+    assert playback()["id"] == take, "playback advanced past the finished recording with loop off"
+    recording_loop(True)
+    assert not state.engine("recording-next")["ok"], \
+        "next past the last recording wrapped with loop on"
+    assert state.engine("record-play", id=other, selection=selection)["ok"]
     wait_take(other)
-    recording_loop("one")
+    # Manual next still moves between takes with loop on.
+    assert state.engine("recording-next")["ok"]
+    wait_take(take)
+    assert state.engine("recording-previous")["ok"]
+    wait_take(other)
+    # With loop on the current take repeats when it ends.
     assert state.engine("recording-seek", position=3.8)["ok"]
     until(lambda: playing_take() and playing_take()["id"] == other
           and playing_take()["position"] < 1.0, timeout=8)
-    recording_loop("all")
-    assert state.engine("recording-seek", position=3.8)["ok"]
-    wait_take(take)
-    recording_loop("off")
+    recording_loop(False)
     assert state.engine("record-stop-play")["ok"]
     until(lambda: not playback()["playing"])
     with state.database(write=True) as db:
@@ -863,7 +871,7 @@ def main():
                         "SELECT library, path FROM instruments WHERE id=6").fetchone()
                 with state.database(write=True) as db:
                     values = state.settings(db)
-                    values["recordings"] = values["recordings"] | {"loop": "one"}
+                    values["recordings"] = values["recordings"] | {"loop": True}
                     state.save_settings(db, values)
                 started = state.engine("sound-preview", sample={
                     "library": sample_row["library"], "path": sample_row["path"],
@@ -883,7 +891,7 @@ def main():
                 assert preview_finished(), "preview looped or stayed loaded after finishing"
                 with state.database(write=True) as db:
                     values = state.settings(db)
-                    values["recordings"] = values["recordings"] | {"loop": "off"}
+                    values["recordings"] = values["recordings"] | {"loop": False}
                     state.save_settings(db, values)
 
                 # Bass.sfz covers keys 24-63, so the preview phrase must be

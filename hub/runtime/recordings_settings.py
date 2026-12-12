@@ -1,8 +1,6 @@
 """Recording playback loop preference."""
 
-from .tracks import LOOP_MODES
-
-RECORDING_DEFAULT = {"loop": "off"}
+RECORDING_DEFAULT = {"loop": False}
 
 
 def defaults():
@@ -12,8 +10,6 @@ def defaults():
 def normalize(value):
     loaded = value if isinstance(value, dict) else {}
     loop = loaded.get("loop")
-    if type(loop) is bool:
-        loop = "all" if loop else "off"
-    if loop not in LOOP_MODES:
-        loop = RECORDING_DEFAULT["loop"]
-    return {"loop": loop}
+    # "one" is the legacy string form of loop-on; "all" (repeat the whole
+    # list) is gone, so it reads back as off.
+    return {"loop": loop is True or loop == "one"}

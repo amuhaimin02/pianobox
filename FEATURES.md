@@ -165,13 +165,13 @@ recording** stops and drops the take after confirmation.
   the current take when more than three seconds have played. Recorded notes
   capture the Live pitch changes. Takes that store original keys preserve
   split routing in replay and audio export.
-- The player advances through the list. **Loop** is **Off**, **One**
-  (repeat the current take), or **All** (repeat the whole list), stored in
-  the recording settings; there is no shuffle. Manual Next at the last take
-  wraps only with Loop All, and Previous at the first take restarts it.
+- The player stops at the end of a take instead of advancing to the next
+  one. **Loop** is **Off** (no loop) or **On** (repeat the current take when
+  it ends), stored in the recording settings; there is no shuffle. Manual
+  Previous and Next still move between takes, without wrapping: Next at
+  the last take does nothing, and Previous at the first take restarts it.
   Auto-record previews are outside the list: previous/next are unavailable
-  during a preview, Loop One repeats the preview, and Loop All does not
-  advance from it.
+  during a preview, and Loop On repeats the preview.
 - **Trim** in the actions menu opens a waveform dialog. Mark a start and end at
   the playhead and preview the range as an A–B loop through the saved sound.
   Confirming creates a copy whose name ends in ` (trimmed)`, then `(trimmed) (1)`

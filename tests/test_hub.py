@@ -3329,15 +3329,15 @@ class HubTest(unittest.TestCase):
             self.assertEqual(self.client.post("/recordings/stop-play").status_code, 200)
 
     def test_recording_loop_settings(self):
-        response = self.client.patch("/recordings/settings", json={"loop": "all"})
+        response = self.client.patch("/recordings/settings", json={"loop": True})
         self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.json["settings"], {"loop": "all"})
+        self.assertEqual(response.json["settings"], {"loop": True})
         with state.database() as db:
-            self.assertEqual(state.settings(db)["recordings"], {"loop": "all"})
+            self.assertEqual(state.settings(db)["recordings"], {"loop": True})
         snapshot = json.loads(state.SNAPSHOT.read_text())
-        self.assertEqual(snapshot["recordings"], {"loop": "all"})
-        for payload in ({"loop": True}, {"loop": 1}, {"loop": "sometimes"},
-                        {"shuffle": True}, {}):
+        self.assertEqual(snapshot["recordings"], {"loop": True})
+        for payload in ({"loop": "one"}, {"loop": "all"}, {"loop": 1},
+                        {"loop": "sometimes"}, {"shuffle": True}, {}):
             self.assertEqual(self.client.patch("/recordings/settings",
                                                json=payload).status_code, 400)
 
@@ -3345,7 +3345,7 @@ class HubTest(unittest.TestCase):
         recordings.sync_recordings()
         listing = self.client.get("/recordings")
         self.assertEqual(listing.status_code, 200)
-        self.assertEqual(listing.json["settings"], {"loop": "all"})
+        self.assertEqual(listing.json["settings"], {"loop": True})
         self.assertEqual([item["id"] for item in listing.json["recordings"]], [token])
         snapshot = json.loads(state.SNAPSHOT.read_text())
         self.assertEqual(snapshot["recording_order"], [token])
@@ -3541,7 +3541,7 @@ class HubTest(unittest.TestCase):
     def test_recording_catalogue_is_read_only_and_indexing_is_idempotent(self):
         token = self.write_recording(auto_record=True)
         self.assertEqual(self.client.get("/recordings").json,
-                         {"recordings": [], "settings": {"loop": "off"}})
+                         {"recordings": [], "settings": {"loop": False}})
         recordings.sync_recordings()
         recordings.sync_recordings()
         indexed = self.client.get("/recordings").json["recordings"]
@@ -3563,7 +3563,7 @@ class HubTest(unittest.TestCase):
             recordings.sync_recordings()
         self.assertFalse(path.exists())
         self.assertEqual(self.client.get("/recordings").json,
-                         {"recordings": [], "settings": {"loop": "off"}})
+                         {"recordings": [], "settings": {"loop": False}})
 
     def test_canceled_render_cannot_complete_or_lose_running_files(self):
         with state.database(write=True) as db:
@@ -3632,8 +3632,12 @@ class TrackHelperTest(unittest.TestCase):
 
 class RecordingSettingsHelperTest(unittest.TestCase):
     def test_settings_normalize(self):
-        self.assertEqual(recordings_settings.normalize({"loop": "one"}), {"loop": "one"})
-        self.assertEqual(recordings_settings.normalize({"loop": True}), {"loop": "all"})
+        self.assertEqual(recordings_settings.normalize({"loop": True}), {"loop": True})
+        self.assertEqual(recordings_settings.normalize({"loop": False}), {"loop": False})
+        # Legacy string modes: "one" was loop-on, "all" (whole list) is gone.
+        self.assertEqual(recordings_settings.normalize({"loop": "one"}), {"loop": True})
+        self.assertEqual(recordings_settings.normalize({"loop": "all"}), {"loop": False})
+        self.assertEqual(recordings_settings.normalize({"loop": "off"}), {"loop": False})
         self.assertEqual(recordings_settings.normalize({"loop": "sometimes"}),
                          recordings_settings.defaults())
         self.assertEqual(recordings_settings.normalize(None), recordings_settings.defaults())

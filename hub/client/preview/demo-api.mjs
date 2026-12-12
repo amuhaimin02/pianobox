@@ -344,7 +344,7 @@ export function demoApi() {
   let recordingOffset = 0
   let recordingPaused = false
   let recordingMarks = { a: null, b: null }
-  const recordingSettings = { loop: 'off' }
+  const recordingSettings = { loop: false }
   let nextId = 100
   const gainJobs = new Map()
   const downloadJobs = new Map()
@@ -651,16 +651,10 @@ export function demoApi() {
 
   function demoRecordingTarget(direction, current) {
     const index = recordings.findIndex(item => item.id === current)
-    let next = (index < 0 ? (direction > 0 ? -1 : 0) : index) + direction
-    if (next < 0) {
-      if (recordingSettings.loop !== 'all')
-        return direction < 0 && current && recordings.some(item => item.id === current) ? current : null
-      next = recordings.length - 1
-    } else if (next >= recordings.length) {
-      if (recordingSettings.loop !== 'all')
-        return recordingSettings.loop === 'one' && recordings.length === 1 ? current || null : null
-      next = 0
-    }
+    const next = (index < 0 ? (direction > 0 ? -1 : 0) : index) + direction
+    if (next < 0)
+      return direction < 0 && current && recordings.some(item => item.id === current) ? current : null
+    if (next >= recordings.length) return null
     return recordings[next]?.id ?? null
   }
 
@@ -677,30 +671,11 @@ export function demoApi() {
         finished: position >= recordingPlayback.duration,
       }
     }
-    if (!recordingPaused) {
-      let guard = 0
-      while (position >= recordingPlayback.duration && recordingPlayback.duration > 0 && guard++ < 100) {
-        if (recordingSettings.loop === 'one') {
-          position %= recordingPlayback.duration
-          break
-        }
-        if (recordingPlayback.id === 'auto_record') break
-        const index = recordings.findIndex(item => item.id === recordingPlayback.id)
-        let next = index + 1
-        if (next >= recordings.length) {
-          if (recordingSettings.loop !== 'all') break
-          next = 0
-        }
-        const item = recordings[next]
-        if (!item) break
-        const over = position - recordingPlayback.duration
-        recordingPlayback = { id: item.id, session: String(++playbackSession), duration: item.duration, error: '', loading: false }
-        recordingOffset = over
-        recordingAt = now()
-        recordingMarks = { a: null, b: null }
-        position = over
-      }
-    }
+    // Finishing a take never moves to the next one; loop only repeats the
+    // take (or Auto-record preview) that just ended.
+    if (!recordingPaused && recordingSettings.loop
+      && position >= recordingPlayback.duration && recordingPlayback.duration > 0)
+      position %= recordingPlayback.duration
     position = Math.min(position, recordingPlayback.duration)
     return {
       ...recordingPlayback, position, paused: recordingPaused, ...recordingMarks,
@@ -940,7 +915,7 @@ export function demoApi() {
       recordingOffset = 0
       recordingMarks = { a: null, b: null }
     } else if (action === 'settings' && method === 'PATCH') {
-      if (data.loop) recordingSettings.loop = data.loop
+      if (typeof data.loop === 'boolean') recordingSettings.loop = data.loop
       return { ok: true, settings: recordingSettings }
     } else if (action === 'next' || action === 'previous') {
       const direction = action === 'next' ? 1 : -1

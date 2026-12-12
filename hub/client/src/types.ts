@@ -89,7 +89,7 @@ export interface Track { id: string; name: string; duration: number; size: numbe
 export interface TrackPeaks { peaks: string; per_second: number }
 export type TrackLoopMode = 'off' | 'one' | 'all'
 export interface TrackSettings { loop: TrackLoopMode; shuffle: boolean }
-export interface RecordingSettings { loop: TrackLoopMode }
+export interface RecordingSettings { loop: boolean }
 export interface Recording {
   id: string; name: string; duration: number; size: number; events: number; created: number
   bpm: number; beats: number

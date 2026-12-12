@@ -317,7 +317,7 @@ struct AudioSettings {
     float track_gain{1.0f};
     int track_loop{};  // 0 off, 1 current track, 2 whole list
     bool track_shuffle{false};
-    int recording_loop{};  // 0 off, 1 current recording, 2 whole list
+    bool recording_loop{};  // repeat the current recording when it ends
     bool cues_enabled{true};
     bool velocity_enabled{false};
 };
@@ -1258,10 +1258,10 @@ private:
             }
         }
         switch_if_ready();
-        // Loop One keeps the finished take's performance so the controller
-        // can restart it in place; every other finish releases it.
+        // Loop keeps the finished take's performance so the controller can
+        // restart it in place; every other finish releases it.
         if (recording_release.exchange(false, std::memory_order_acq_rel) ||
-            (recording_player.finished() && settings_->recording_loop != 1))
+            (recording_player.finished() && !settings_->recording_loop))
             release_recording();
         const auto playback_change = recording_player.begin_block();
         // The controller publishes the performance before starting its MIDI buffer.

@@ -385,7 +385,7 @@ def create_app():
         payload = object_payload()
         changes = {}
         if "loop" in payload:
-            if payload["loop"] not in track_library.LOOP_MODES:
+            if type(payload["loop"]) is not bool:
                 abort(400, INVALID_REQUEST)
             changes["loop"] = payload["loop"]
         if not changes:

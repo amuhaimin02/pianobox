@@ -48,9 +48,6 @@ constexpr int TrackLoopOff = 0;
 constexpr int TrackLoopOne = 1;
 constexpr int TrackLoopAll = 2;
 constexpr double TrackRestartSeconds = 3.0;
-constexpr int RecordingLoopOff = TrackLoopOff;
-constexpr int RecordingLoopOne = TrackLoopOne;
-constexpr int RecordingLoopAll = TrackLoopAll;
 constexpr double RecordingRestartSeconds = TrackRestartSeconds;
 static volatile std::sig_atomic_t running = 1;
 
@@ -433,14 +430,12 @@ private:
         track_order_ = std::move(order);
         track_items_ = std::move(items);
         auto* recording_settings = member(config_.get(), "recordings");
-        int recording_loop = RecordingLoopOff;
+        bool recording_loop = false;
         if (auto* mode = member(recording_settings, "loop"); mode) {
-            const std::string value = string_value(mode);
-            if (value == "one")
-                recording_loop = RecordingLoopOne;
-            else if (value == "all" ||
-                     (json_object_get_type(mode) == json_type_boolean && json_object_get_boolean(mode)))
-                recording_loop = RecordingLoopAll;
+            // "one" is the legacy string form of loop-on in an older snapshot.
+            recording_loop = json_object_get_type(mode) == json_type_boolean
+                ? json_object_get_boolean(mode) != 0
+                : string_value(mode) == "one";
         }
         settings.recording_loop = recording_loop;
         recording_loop_ = recording_loop;
@@ -1119,10 +1114,10 @@ private:
         if (!recording_ready() || engine_.recording_player.duration() <= 0 ||
             playback_id_ == "auto_record")
             return false;
-        if (!engine_.recording_player.finished() || recording_loop_ == RecordingLoopOne)
+        if (!engine_.recording_player.finished() || recording_loop_)
             return restart_recording(preserve_paused);
-        // A finished take's performance was released unless Loop One kept
-        // it, so starting it again needs a fresh load.
+        // A finished take's performance was released unless loop kept it, so
+        // starting it again needs a fresh load.
         return start_recording(playback_id_);
     }
 
@@ -1143,8 +1138,10 @@ private:
         if (!automatic && direction < 0 && queued && recording_ready() &&
             engine_.recording_player.position() > RecordingRestartSeconds)
             return restart_current_recording(true);
-        if (automatic && recording_loop_ == RecordingLoopOne) {
-            if (current.empty() || playback_loading_.valid())
+        if (automatic) {
+            // Finishing a take never moves to the next one. Loop only repeats
+            // the take (or Auto-record preview) that just ended.
+            if (!recording_loop_ || current.empty() || playback_loading_.valid())
                 return false;
             return restart_recording(false);
         }
@@ -1156,27 +1153,15 @@ private:
             : std::distance(recording_order_.begin(), found);
         for (size_t attempt = 0; attempt <= recording_order_.size(); ++attempt) {
             index += direction;
-            if (index < 0) {
-                if (recording_loop_ != RecordingLoopAll)
-                    return direction < 0 && queued && restart_current_recording(true);
-                index = static_cast<std::ptrdiff_t>(recording_order_.size()) - 1;
-            } else if (index >= static_cast<std::ptrdiff_t>(recording_order_.size())) {
-                if (recording_loop_ != RecordingLoopAll) {
-                    if (!automatic && direction > 0 && recording_loop_ == RecordingLoopOne &&
-                        recording_order_.size() == 1 && queued)
-                        return restart_current_recording(false);
-                    return false;
-                }
-                index = 0;
-            }
-            if (index < 0 || index >= static_cast<std::ptrdiff_t>(recording_order_.size()))
+            if (index < 0)
+                return direction < 0 && queued && restart_current_recording(true);
+            if (index >= static_cast<std::ptrdiff_t>(recording_order_.size()))
                 return false;
             const auto& id = recording_order_[static_cast<size_t>(index)];
             if (recording_items_.count(id)) {
                 if (start_recording(id))
                     return true;
-                if (!automatic)
-                    return false;
+                return false;
             }
         }
         return false;
@@ -1863,7 +1848,7 @@ private:
     std::mt19937 track_random_{std::random_device{}()};
     std::string active_track_id_, pending_track_id_, queued_track_id_;
     std::string track_error_;
-    int recording_loop_{RecordingLoopOff};
+    bool recording_loop_{};
     std::vector<std::string> recording_order_;
     std::unordered_map<std::string, RecordingItem> recording_items_;
     bool track_cancelled_{false};
