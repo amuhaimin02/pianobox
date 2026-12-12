@@ -198,11 +198,12 @@ def _expand(value, definitions):
     raise ValueError("A sample definition uses a path that refers to itself.")
 
 
-def validate(root, entry):
+def validate(root, entry, included=None):
     """Follow sfizz's parsing of includes, default paths, and sample opcodes.
 
     The pinned sfizz 1.2.3 only opens files through #include and sample
-    resolution. Revisit this when the pinned sampler version changes.
+    resolution. Revisit this when the pinned sampler version changes. When
+    included is a set, add every other file pulled in through #include.
     """
     root = root.resolve()
     entry = entry.resolve()
@@ -410,6 +411,8 @@ def validate(root, entry):
                 if include_count > 10000:
                     raise ValueError("A sample definition includes itself or is nested too deeply.")
                 target = resolve_within(base, _expand(include_path, definitions))
+                if included is not None and target != path:
+                    included.add(target)
                 if not target.is_file():
                     missing.add(str(target.relative_to(root)))
                 else:
@@ -522,14 +525,22 @@ def discover(root, progress):
     paths = [path for path in root.rglob("*")
              if path.suffix.lower() == ".sfz" and path.is_file()]
     paths.sort()
+    included = set()
     for path in paths:
         relative = path.relative_to(root).as_posix()
         progress()
         try:
-            validate(root, path)
-            candidates.append({"path": relative, "error": None})
-        except (OSError, ValueError) as error:
-            candidates.append({"path": relative, "error": str(error)})
-    if not candidates:
+            validate(root, path, included)
+            error = None
+        except (OSError, ValueError) as problem:
+            error = str(problem)
+        candidates.append((path, {"path": relative, "error": error}))
+    # An included file's paths resolve from its includer, so it can fail
+    # standalone while the includer plays; only list it when it stands alone.
+    included_keys = {str(target).casefold() for target in included}
+    entries = [entry for path, entry in candidates
+               if entry["error"] is None
+               or str(path.resolve()).casefold() not in included_keys]
+    if not entries:
         raise ValueError("This archive doesn’t contain any sample definitions.")
-    return candidates
+    return entries

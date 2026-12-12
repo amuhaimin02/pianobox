@@ -66,6 +66,23 @@ class LibraryValidationTest(unittest.TestCase):
             "<region> #define $a anything sample=../../outside.wav key=62",
             "points outside the archive")
 
+    def test_included_support_file_is_not_listed_separately(self):
+        self.write("kit/includes/part.sfz", "<region> sample=../tone.wav key=60")
+        self.write("kit/main.sfz", '#include "includes/part.sfz"\n')
+        self.write("orphan.sfz", "<region> sample=nope.wav key=60")
+        entries = library.discover(self.root, lambda: None)
+        self.assertEqual([entry["path"] for entry in entries],
+                         ["kit/main.sfz", "orphan.sfz"])
+        self.assertIsNone(entries[0]["error"])
+        self.assertIn("missing 1 sample file", entries[1]["error"])
+
+    def test_included_file_that_stands_alone_is_still_listed(self):
+        self.write("part.sfz", "<region> sample=tone.wav key=60")
+        self.write("main.sfz", '#include "part.sfz"\n')
+        entries = library.discover(self.root, lambda: None)
+        self.assertEqual({entry["path"] for entry in entries}, {"main.sfz", "part.sfz"})
+        self.assertTrue(all(entry["error"] is None for entry in entries))
+
     def test_control_default_path_and_includes_are_supported(self):
         (self.root / "media").mkdir()
         (self.root / "media/tone.wav").write_bytes(b"")
