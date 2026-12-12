@@ -116,6 +116,11 @@ def _players(objects):
             position = int(properties.get("Position") or 0)
         except (TypeError, ValueError):
             position = 0
+        title = text("Title")
+        # Android's AVRCP stack reports a missing title as "Not Provided"
+        # (e.g. when nothing is playing); treat that placeholder as no title.
+        if title.strip().casefold() == "not provided":
+            title = ""
         players.append({
             "path": str(path),
             "device": str(properties.get("Device") or ""),
@@ -125,7 +130,7 @@ def _players(objects):
             "repeat": str(properties.get("Repeat") or ""),
             "shuffle": str(properties.get("Shuffle") or ""),
             "track": {
-                "title": text("Title"),
+                "title": title,
                 "artist": text("Artist"),
                 "album": text("Album"),
                 "genre": text("Genre"),

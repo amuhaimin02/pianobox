@@ -243,7 +243,10 @@ support is unavailable, with the controls disabled.
   the current track title, playback time, and a position slider, with **Previous**, **Rewind**, **Play/Pause**, **Fast forward**, and
   **Next** controls for that device's playback. These controls act on the
   phone, tablet, or computer — PianoBox's own tracks are controlled on the
-  Tracks page. Availability depends on the connected device and app.
+  Tracks page. Availability depends on the connected device and app. When
+  the device reports no track title (including Android's "Not Provided"
+  placeholder when nothing is playing), the page shows **Nothing to play**
+  instead of a title.
 - **PianoBox MIDI** is the BLE MIDI service available while Bluetooth is on.
   It is not started when Bluetooth support was disabled at install or when
   BlueZ has no Bluetooth adapter, so an unavailable adapter does not retry in

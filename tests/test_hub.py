@@ -1391,6 +1391,22 @@ class HubTest(unittest.TestCase):
         self.assertEqual(chosen["track"]["track_number"], 3)
         self.assertIsNone(bluetooth._player_for({}, "AA:BB:CC:DD:EE:FF"))
 
+    def test_bluetooth_player_not_provided_title_is_empty(self):
+        # Android's AVRCP stack sends "Not Provided" for a missing title
+        # (nothing playing), which the Hub shows as "Nothing to play".
+        def player(title):
+            return {"org.bluez.MediaPlayer1": {"Status": "stopped", "Track": {"Title": title}}}
+
+        objects = {
+            "/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/player0": player("Not Provided"),
+            "/org/bluez/hci0/dev_11_22_33_44_55_66/player0": player("not provided"),
+            "/org/bluez/hci0/dev_22_33_44_55_66_77/player0": player("Song"),
+        }
+        titles = {item["path"]: item["track"]["title"] for item in bluetooth._players(objects)}
+        self.assertEqual(titles["/org/bluez/hci0/dev_AA_BB_CC_DD_EE_FF/player0"], "")
+        self.assertEqual(titles["/org/bluez/hci0/dev_11_22_33_44_55_66/player0"], "")
+        self.assertEqual(titles["/org/bluez/hci0/dev_22_33_44_55_66_77/player0"], "Song")
+
     def test_control_service_bluetooth_media_shortcuts(self):
         with patch.object(control_service.bluetooth, "media_control") as control, \
                 patch.object(control_service, "_cue") as cue:
