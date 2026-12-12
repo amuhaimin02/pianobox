@@ -247,10 +247,10 @@ def integrated_loudness(rate, channels):
 
 
 def spectral_centroid(path, start_ms, end_ms):
-    """Average spectral centroid of a rendered section, or None when unavailable."""
+    """Average spectral centroid of a rendered section."""
     ffmpeg = shutil.which("ffmpeg")
     if not ffmpeg:
-        return None
+        fail("The spectral centroid needs ffmpeg, which isn’t installed.")
     try:
         result = subprocess.run(
             [ffmpeg, "-hide_banner", "-nostats",
@@ -259,17 +259,18 @@ def spectral_centroid(path, start_ms, end_ms):
              "-f", "null", "-"],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
     except (OSError, subprocess.CalledProcessError):
-        return None
+        fail("The spectral centroid couldn’t be measured. "
+             "Check that ffmpeg supports the aspectralstats filter.")
     values = [float(value) for value in
               re.findall(r"aspectralstats\.\d+\.centroid=([0-9.]+)", result.stdout)]
     values = [value for value in values if value > 0]
-    return sum(values) / len(values) if values else None
+    if not values:
+        fail("The spectral centroid couldn’t be measured from the calibration chords.")
+    return sum(values) / len(values)
 
 
 def brightness_trim(centroid):
     """Estimate how much louder a bright timbre sounds than its loudness level."""
-    if not centroid:
-        return 0.0
     return min(BRIGHTNESS_LIMIT_DB,
                max(0.0, (centroid - BRIGHTNESS_KNEE_HZ) * BRIGHTNESS_SLOPE_DB_PER_HZ))
 
@@ -346,7 +347,7 @@ def report(args, wav_path, windows):
     print(f"peak_gain_db={peak_gain:g}")
     print(f"loudness_gain_db={loudness_gain:g}")
     print(f"headroom_gain_db={headroom_gain:g}")
-    print(f"spectral_centroid_hz={(centroid or 0.0):.2f}")
+    print(f"spectral_centroid_hz={centroid:.2f}")
     print(f"brightness_trim_db={trim:g}")
     print(f"base_gain_db={base:g}")
     print(f"gain_db={gain:g}")

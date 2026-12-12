@@ -3,6 +3,7 @@
 import array
 import contextlib
 import io
+import subprocess
 import types
 import unittest
 from unittest import mock
@@ -137,13 +138,6 @@ class ReportTest(unittest.TestCase):
         self.assertIn("gain_db=9", lines)
         self.assertIn("capped_by=peak-headroom", lines)
 
-    def test_missing_centroid_skips_the_trim(self):
-        output = self.run_report(centroid=None,
-                                 peaks={336000: -6.0, 144000: -9.0, 192000: -3.0})
-        lines = output.splitlines()
-        self.assertIn("brightness_trim_db=0", lines)
-        self.assertIn("gain_db=1", lines)
-
     def test_brightness_trim_is_capped(self):
         output = self.run_report(centroid=5000.0,
                                  peaks={336000: -6.0, 144000: -9.0, 192000: -3.0})
@@ -162,11 +156,41 @@ class ReportTest(unittest.TestCase):
 
 class BrightnessTest(unittest.TestCase):
     def test_trim_curve(self):
-        self.assertEqual(suggest_gain.brightness_trim(None), 0.0)
         self.assertEqual(suggest_gain.brightness_trim(1000.0), 0.0)
         self.assertEqual(suggest_gain.brightness_trim(1600.0), 0.0)
         self.assertAlmostEqual(suggest_gain.brightness_trim(2000.0), 2.8)
         self.assertEqual(suggest_gain.brightness_trim(4000.0), 8.0)
+
+
+class CentroidTest(unittest.TestCase):
+    def measure(self, *, error=None, result=None):
+        patched = ({"side_effect": error} if error is not None
+                   else {"return_value": result})
+        with mock.patch.object(suggest_gain.shutil, "which", return_value="/usr/bin/ffmpeg"), \
+                mock.patch.object(suggest_gain.subprocess, "run", **patched):
+            with contextlib.redirect_stderr(io.StringIO()):
+                return suggest_gain.spectral_centroid("unused.wav", 0, 1000)
+
+    def test_missing_ffmpeg_fails(self):
+        with mock.patch.object(suggest_gain.shutil, "which", return_value=None), \
+                contextlib.redirect_stderr(io.StringIO()):
+            with self.assertRaises(SystemExit):
+                suggest_gain.spectral_centroid("unused.wav", 0, 1000)
+
+    def test_renderer_failure_fails(self):
+        error = subprocess.CalledProcessError(1, "ffmpeg", output="no filter")
+        with self.assertRaises(SystemExit):
+            self.measure(error=error)
+
+    def test_empty_measurement_fails(self):
+        with self.assertRaises(SystemExit):
+            self.measure(result=subprocess.CompletedProcess([], 0, stdout=""))
+
+    def test_averages_frames(self):
+        result = subprocess.CompletedProcess([], 0, stdout=(
+            "[x] lavfi.aspectralstats.1.centroid=1000\n"
+            "[x] lavfi.aspectralstats.1.centroid=2000\n"))
+        self.assertEqual(self.measure(result=result), 1500.0)
 
 
 if __name__ == "__main__":
