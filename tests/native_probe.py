@@ -381,6 +381,8 @@ def main():
         for name in ("A", "B"):
             (library / f"{name}.sfz").write_text("<region> sample=tone.wav key=60")
         (library / "Low.sfz").write_text("<region> sample=tone.wav key=36 ampeg_release=0.02")
+        (library / "Bass.sfz").write_text(
+            "<region> sample=tone.wav lokey=24 hikey=63 ampeg_release=0.02")
         (library / "OctaveUpper.sfz").write_text("<region> sample=tone.wav key=127")
         (library / "Full.sfz").write_text("<region> sample=tone.wav")
         state.initialize()
@@ -394,6 +396,7 @@ def main():
                            (number, name + ".sfz", name, 18 if number == 2 else 0, number))
             db.execute("INSERT INTO instruments (id,library,path,name,gain_db,position) VALUES (5, 'test', 'Low.sfz', 'Low', 0, 5)")
             db.execute("INSERT INTO instruments (id,library,path,name,gain_db,position) VALUES (6, 'test', 'Full.sfz', 'Full', 0, 6)")
+            db.execute("INSERT INTO instruments (id,library,path,name,gain_db,position) VALUES (8, 'test', 'Bass.sfz', 'Bass', 0, 8)")
             db.execute("INSERT INTO tracks (id,name,file,position,duration,size) "
                        "VALUES ('probe','Probe','probe.wav',1,3,1)")
             db.execute("INSERT INTO tracks (id,name,file,position,duration,size) "
@@ -882,6 +885,21 @@ def main():
                     values = state.settings(db)
                     values["recordings"] = values["recordings"] | {"loop": "off"}
                     state.save_settings(db, values)
+
+                # Bass.sfz covers keys 24-63, so the preview phrase must be
+                # transposed down: unshifted, only its first note (C4) sounds.
+                started = state.engine("sound-preview",
+                                       selection={"kind": "instrument", "id": 8})
+                assert started["ok"], started
+                bass_session = started["session"]
+                until(lambda: state.engine("status")["sound_preview"]["playing"])
+                time.sleep(0.65)
+                send("peak")
+                time.sleep(0.45)
+                assert int(send("peak")) > 100, \
+                    "bass sound preview was not transposed into its range"
+                assert state.engine("sound-preview-stop", session=bass_session)["ok"]
+                until(lambda: not state.engine("status")["sound_preview"]["playing"])
 
                 auto_record = "c" * 32
                 assert state.engine("auto-record-save", id=auto_record)["ok"]

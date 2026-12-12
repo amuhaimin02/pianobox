@@ -324,7 +324,10 @@ turn the screen off.
   from another dialog stacks above it.
 - A **sound preview** plays a short fixed phrase through a candidate sound
   without changing the selection or saving anything: C4, E4, G4, and C5 as
-  quarter notes at 150 BPM, then E4, G4, and C5 as a whole-note chord.
+  quarter notes at 150 BPM, then E4, G4, and C5 as a whole-note chord. If
+  some of those pitches fall outside the sound's range (for example, most of
+  the phrase on a bass sound), the phrase is transposed by octaves — down
+  first, then up — to an octave the sound actually covers.
   Picker rows for samples, instruments, and saved sounds carry a play button
   on their trailing edge (failed samples have none); in the preset editor it
   previews the instrument picked for that slot on its own. Previews use the

@@ -179,6 +179,78 @@ private:
     std::array<std::bitset<128>, 16> active_{};
 };
 
+// sfizz exposes no region key ranges, so probe-render the preview pitches
+// through the loaded sound and pick an octave where they actually sound.
+inline int preview_octave_shift(Performance* performance, unsigned rate, unsigned block) {
+    if (!performance || !block || !rate)
+        return 0;
+    static constexpr std::array<int, 4> pitches{60, 64, 67, 72};
+    static constexpr std::array<int, 4> candidates{0, -12, -24, 12};
+    constexpr float threshold = 1e-4f;
+    const unsigned probe_frames = std::max(block, rate / 4);
+    std::vector<float> left(block), right(block);
+    SoundNotes notes;
+    auto render_peak = [&](unsigned frames, float& peak) {
+        for (auto& slot : performance->slots) {
+            if (!slot.patch)
+                continue;
+            float* channels[]{left.data(), right.data()};
+            sfizz_render_block(slot.patch->sampler(), channels, 2, frames);
+            for (unsigned frame = 0; frame < frames; ++frame) {
+                peak = std::max(peak, std::abs(left[frame] * slot.gain));
+                peak = std::max(peak, std::abs(right[frame] * slot.gain));
+            }
+        }
+    };
+    auto sounds = [&](int pitch) {
+        if (pitch < 0 || pitch > 127)
+            return false;
+        notes.note_on(performance, 0, static_cast<unsigned>(pitch),
+                      static_cast<unsigned>(pitch), 100, 0);
+        float peak = 0;
+        for (unsigned done = 0; done < probe_frames && peak <= threshold;) {
+            const unsigned frames = std::min(block, probe_frames - done);
+            render_peak(frames, peak);
+            done += frames;
+        }
+        notes.note_off(performance, 0, static_cast<unsigned>(pitch), 0, 0);
+        for (auto& slot : performance->slots) {
+            if (!slot.patch)
+                continue;
+            sfizz_send_cc(slot.patch->sampler(), 0, 120, 0);
+            sfizz_all_sound_off(slot.patch->sampler());
+        }
+        // Flush the queued note-off/all-sound-off events so they cannot
+        // land on the first preview block after this synth is published.
+        float discarded = 0;
+        render_peak(block, discarded);
+        return peak > threshold;
+    };
+    auto score = [&](int shift) {
+        int sounding = 0;
+        for (const int pitch : pitches)
+            if (sounds(pitch + shift))
+                ++sounding;
+        return sounding;
+    };
+    int best_shift = 0;
+    int best_score = score(0);
+    if (best_score == static_cast<int>(pitches.size()))
+        return 0;
+    for (const int candidate : candidates) {
+        if (!candidate)
+            continue;
+        const int sounding = score(candidate);
+        if (sounding == static_cast<int>(pitches.size()))
+            return candidate;
+        if (sounding > best_score) {
+            best_score = sounding;
+            best_shift = candidate;
+        }
+    }
+    return best_shift;
+}
+
 using MidiPedals = std::array<std::array<std::uint8_t, 3>, 16>;
 
 inline bool midi_source_occupied(const SoundNotes& notes, const MidiPedals& pedals, int skip = -1) {

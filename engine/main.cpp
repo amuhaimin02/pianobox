@@ -696,8 +696,9 @@ private:
         const auto rate = engine_.rate;
         const auto block = engine_.block;
         const auto polyphony = polyphony_;
+        const bool preview = id == "sound_preview";
         playback_loading_ = std::async(
-            std::launch::async, [path, rate, block, polyphony, spec, root = samples_,
+            std::launch::async, [path, rate, block, polyphony, spec, preview, root = samples_,
                                  buffer = std::move(buffer)]() mutable {
                 std::vector<unsigned char> peaks;
                 double duration = 0;
@@ -712,6 +713,13 @@ private:
                 }
                 setpriority(PRIO_PROCESS, 0, 5);
                 auto performance = sound::load_performance(spec, root, rate, block, polyphony);
+                if (preview && performance && buffer) {
+                    const int shift = preview_octave_shift(performance.get(), rate, block);
+                    if (shift)
+                        for (auto& event : buffer->events)
+                            event.data1 = static_cast<std::uint8_t>(
+                                std::clamp(static_cast<int>(event.data1) + shift, 0, 127));
+                }
                 return PlaybackLoad{RecordingPlayer::prepare(std::move(buffer)), std::move(performance),
                                     std::move(peaks), duration};
             });
