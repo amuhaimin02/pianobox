@@ -106,46 +106,78 @@
   })
   const displayKeyboard = $derived(hub.status?.general?.keyboard !== false)
   const displayChords = $derived(hub.status?.general?.chords !== false)
-  const chord = $derived(identifyChord(hub.liveKeys
+  const heldKeys = $derived(hub.liveKeys
     .map(note => note.key)
-    .filter(key => key >= pianoKeys[0] && key <= pianoKeys[pianoKeys.length - 1])))
+    .filter(key => key >= pianoKeys[0] && key <= pianoKeys[pianoKeys.length - 1]))
+  const chord = $derived(identifyChord(heldKeys))
   type ChordReading = ReturnType<typeof identifyChord>
-  const chordFadeMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 1500
+  // On all-release the chord fades out in the first half and "No chord"
+  // fades in during the second.
+  const chordFadeMs = window.matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 800
+  const chordHalfFadeMs = chordFadeMs / 2
   let displayedChord = $state.raw<ChordReading>({ kind: 'idle' })
   let chordFading = $state(false)
+  let idleFadingIn = $state(false)
   let chordRevision = $state(0)
   let chordFadeTimer: ReturnType<typeof setTimeout> | undefined
+  let idleFadeTimer: ReturnType<typeof setTimeout> | undefined
+  let fadingChord: ChordReading | undefined
 
   function clearChordFade() {
-    if (chordFadeTimer === undefined) return
-    clearTimeout(chordFadeTimer)
+    if (chordFadeTimer !== undefined) clearTimeout(chordFadeTimer)
+    if (idleFadeTimer !== undefined) clearTimeout(idleFadeTimer)
     chordFadeTimer = undefined
+    idleFadeTimer = undefined
   }
 
   $effect(() => {
     const value = chord
+    const held = heldKeys.length
     untrack(() => {
-      // Held notes forming no recognized chord neither replace the display
-      // nor interrupt a fade-out already running.
-      if (value.kind === 'unrecognized') return
       if (value.kind === 'chord') {
         clearChordFade()
         chordFading = false
+        idleFadingIn = false
+        fadingChord = undefined
         displayedChord = value
         chordRevision++
         return
       }
-      if (displayedChord.kind !== 'chord') {
-        displayedChord = value
+      if (held > 0) {
+        // Held notes with no recognized chord keep the last chord shown,
+        // restoring it instantly if they interrupt a fade-out.
+        if (chordFading) {
+          clearChordFade()
+          chordFading = false
+          fadingChord = undefined
+          chordRevision++
+        } else if (idleFadingIn && fadingChord?.kind === 'chord') {
+          clearChordFade()
+          idleFadingIn = false
+          displayedChord = fadingChord
+          fadingChord = undefined
+          chordRevision++
+        }
         return
       }
-      if (chordFading) return
+      if (displayedChord.kind !== 'chord' || chordFading) return
+      if (chordFadeMs === 0) {
+        displayedChord = { kind: 'idle' }
+        return
+      }
+      fadingChord = displayedChord
       chordFading = true
       chordFadeTimer = setTimeout(() => {
+        chordFadeTimer = undefined
         displayedChord = { kind: 'idle' }
         chordFading = false
-        chordFadeTimer = undefined
-      }, chordFadeMs)
+        idleFadingIn = true
+        idleFadeTimer = setTimeout(() => {
+          idleFadeTimer = undefined
+          idleFadingIn = false
+          fadingChord = undefined
+        }, chordHalfFadeMs)
+      }, chordHalfFadeMs)
     })
   })
 
@@ -173,7 +205,7 @@
       <div class="keybed">
         {#if displayChords}
           <div class="chord" class:chord-only={!displayKeyboard} role="status" aria-live="polite" aria-atomic="true"
-               style:--chord-fade={chordFadeMs + 'ms'}>
+               style:--chord-half-fade={chordHalfFadeMs + 'ms'}>
             {#if displayedChord.kind === 'chord'}
               {#key chordRevision}
                 <div class="chord-reading" class:fading={chordFading}>
@@ -184,7 +216,7 @@
                 </div>
               {/key}
             {:else}
-              <p class="chord-symbol idle">No chord</p>
+              <p class="chord-symbol idle" class:fading-in={idleFadingIn}>No chord</p>
             {/if}
           </div>
         {/if}
@@ -255,9 +287,11 @@
 .chord-reading {
   display: flex; flex-wrap: wrap; align-items: baseline; justify-content: flex-start;
   gap: .05rem .5rem; min-width: 0;
-  transition: opacity var(--chord-fade, 350ms) ease;
+  transition: opacity var(--chord-half-fade, 400ms) ease-in-out;
 }
 .chord-reading.fading { opacity: 0; }
+.chord-symbol.idle.fading-in { animation: chord-idle-in var(--chord-half-fade, 400ms) ease-in-out; }
+@keyframes chord-idle-in { from { opacity: 0; } to { opacity: 1; } }
 .chord-symbol {
   min-width: 0; color: var(--on-black); font-size: 1.8rem;
   font-weight: var(--weight-bold); letter-spacing: normal; line-height: 1.2; overflow-wrap: anywhere;
