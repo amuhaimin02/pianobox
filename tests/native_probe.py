@@ -420,6 +420,8 @@ def main():
             probe = None
             try:
                 until(lambda: state.engine("status")["active"] == 1)
+                assert isinstance(state.engine("status")["outputs_connected"], bool), \
+                    "status did not report the output connection"
                 # jackd/engine may still be settling when the instrument first
                 # reports active, so retry instead of failing on one attempt.
                 probe = None

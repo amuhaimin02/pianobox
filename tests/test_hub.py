@@ -3756,14 +3756,27 @@ class EngineServiceHelperTest(unittest.TestCase):
         self.assertEqual([args[-2:] for args in switched],
                          [["Master", "mute"], ["Master", "unmute"]])
 
-    def test_should_unmute_once_audio_is_online(self):
-        # A fresh audio run unmutes once the engine has settled, even
-        # though the pre-stream mute may have failed (or ALSA state
-        # restored a muted output before the supervisor started).
-        self.assertFalse(engine_service.should_unmute(False, False, 10.0, 5.0))
-        self.assertFalse(engine_service.should_unmute(True, False, 5.5, 5.0))
-        self.assertTrue(engine_service.should_unmute(True, False, 6.0, 5.0))
-        self.assertFalse(engine_service.should_unmute(True, True, 10.0, 5.0))
+    def test_should_unmute_once_outputs_connect(self):
+        # A fresh audio run unmutes as soon as the engine's outputs are
+        # routed, even though the pre-stream mute may have failed (or ALSA
+        # state restored a muted output before the supervisor started), with
+        # a fallback deadline if the outputs never connect.
+        self.assertFalse(engine_service.should_unmute(False, False, True, 10.0, 5.0))
+        self.assertTrue(engine_service.should_unmute(True, False, True, 5.5, 5.0))
+        self.assertFalse(engine_service.should_unmute(True, False, False, 9.0, 5.0))
+        self.assertTrue(engine_service.should_unmute(
+            True, False, False, 5.0 + engine_service.UNMUTE_FALLBACK_SECONDS, 5.0))
+        self.assertFalse(engine_service.should_unmute(True, True, True, 10.0, 5.0))
+
+    def test_startup_cue_replay_after_muted_first_load(self):
+        # A first load that finished while the hardware output was still
+        # muted spent its one-shot switch cue inaudibly, so the supervisor
+        # replays it on unmute; a sound still switching cues on its own.
+        self.assertTrue(engine_service.startup_cue_replay({"active": 1, "busy": False}))
+        self.assertFalse(engine_service.startup_cue_replay({"active": 1, "busy": True}))
+        self.assertFalse(engine_service.startup_cue_replay({"active": 0, "busy": False}))
+        self.assertFalse(engine_service.startup_cue_replay({"busy": False}))
+        self.assertFalse(engine_service.startup_cue_replay(None))
 
     def test_set_output_muted_logs_a_failed_listing(self):
         def fake_run(args, **_kwargs):

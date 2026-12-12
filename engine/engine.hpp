@@ -520,6 +520,13 @@ public:
     const char* output_port(unsigned channel) const { return jack_port_name(outputs_[channel]); }
     const char* aux_port(unsigned channel) const { return jack_port_name(aux_[channel]); }
     bool bluetooth_connected() const { return aux_[0] && jack_port_connected(aux_[0]); }
+    // Both outputs routed to the playback device. The engine supervisor
+    // opens the hardware mute on this signal instead of a fixed delay, so
+    // a fast first load cannot spend its switch cue in the muted window.
+    bool outputs_connected() const {
+        return outputs_[0] && outputs_[1] && jack_port_connected(outputs_[0]) &&
+               jack_port_connected(outputs_[1]);
+    }
     // Control thread only; the audio callback reads the cached results.
     void refresh_port_connections() {
         cached_sending_.store(midi_out_ && jack_port_connected(midi_out_) != 0,

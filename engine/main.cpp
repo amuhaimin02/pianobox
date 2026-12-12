@@ -1397,6 +1397,7 @@ private:
                 result.get(), "held",
                 json_object_new_int(static_cast<int>(engine_.held_count())));
             add_bool("bluetooth_input", engine_.bluetooth_connected());
+            add_bool("outputs_connected", engine_.outputs_connected());
             add_bool("busy", busy);
             add_bool("waiting", engine_.ready.load() != nullptr);
             add_bool("metronome", engine_.metronome_enabled.load(std::memory_order_acquire));
