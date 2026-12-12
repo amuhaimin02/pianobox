@@ -494,6 +494,16 @@ the engine consumes only the published snapshot and the control socket.
 | `pianobox-engine.service` | `python3 -m runtime.engine_service` | Owns the private JACK server, launches the native `pianobox-engine`, and supervises the BLE MIDI bridge. |
 | `pianobox-worker.service` | `python3 -m runtime.worker` | Runs queued imports/downloads/renders/gain suggestions, keyboard shortcuts, activity-session tracking, and recording indexing. |
 
+Queued jobs run in lanes with reserved slots — one gain-suggestion
+slot, two import/download slots, one render slot — so a long download
+cannot starve a loudness check and vice versa; within a lane jobs stay
+first-in-first-out. A watchdog thread expires any running job whose
+heartbeat (touched by its progress updates) goes stale: it kills the
+job's subprocess group and cancels the job, failing it permanently
+after three attempts, and restarts the worker process if a job ignores
+cancellation entirely. The message shown is "The operation stopped
+responding and was stopped. Try again."
+
 Bluetooth units (`bt-agent`, the setup script) exist only when Bluetooth was
 installed. Output, buffer, or period changes restart the engine; polyphony
 changes reload the active sound; the metronome stops on engine restart or

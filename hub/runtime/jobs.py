@@ -8,6 +8,17 @@ from .state import database
 
 IMPORT_KINDS = ("library", "track")
 STALE_UPLOAD_SECONDS = 30 * 60
+# A running job is considered hung when its heartbeat (the `updated`
+# column, touched by every update() call from the job loops) is older
+# than this. Thresholds stay generous where a single phase can block
+# without heartbeating: track probing/transcoding/peaks are bounded
+# subprocess waits of up to 300 s each, and MP3 encoding is likewise a
+# long silent subprocess run. Suggest-gain and WAV rendering heartbeat
+# every 1-2 s from their poll loops, so they can be detected sooner.
+STALE_SECONDS = {"library": 300, "track": 900, "render": 900, "suggest_gain": 180}
+STALE_DEFAULT_SECONDS = 300
+MAX_ATTEMPTS = 3
+HUNG_MESSAGE = "The operation stopped responding and was stopped. Try again."
 
 
 class Canceled(Exception):
@@ -87,20 +98,39 @@ def update(job, message=None, *, status=None, received=None, size=None, name=Non
             values.append(value)
     if status in ("done", "failed", "canceled"):
         fields.append("finished=unixepoch()")
-    with database(write=bool(fields)) as db:
+    # Every update is also a heartbeat: the watchdog expires running
+    # jobs whose `updated` goes stale (see stale_running).
+    fields.append("updated=unixepoch()")
+    with database(write=True) as db:
         require_running(db, job)
-        if fields:
-            db.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", (*values, job))
+        db.execute(f"UPDATE jobs SET {', '.join(fields)} WHERE id=?", (*values, job))
 
 
-def claim():
-    # The worker polls for work twice a second. Start with a read-only probe so
-    # an idle queue does not hold the database's write lock or open a writer.
+def claim(kinds=None):
+    # Lanes pass the kinds they serve so a reserved slot never has to
+    # wait behind another lane's work. The worker polls twice a second;
+    # start with a read-only probe so an idle queue does not hold the
+    # database's write lock or open a writer.
+    if isinstance(kinds, str):
+        kinds = (kinds,)
+    elif kinds is not None:
+        kinds = tuple(kinds)
+    if kinds is not None and not kinds:
+        return None
+    probe = "SELECT 1 FROM jobs WHERE status='queued'"
+    order = "SELECT * FROM jobs WHERE status='queued'"
+    arguments = ()
+    if kinds:
+        marks = ",".join("?" * len(kinds))
+        probe += f" AND kind IN ({marks})"
+        order += f" AND kind IN ({marks})"
+        arguments = kinds
+    order += " ORDER BY created, rowid LIMIT 1"
     with database() as db:
-        if db.execute("SELECT 1 FROM jobs WHERE status='queued' LIMIT 1").fetchone() is None:
+        if db.execute(probe + " LIMIT 1", arguments).fetchone() is None:
             return None
     with database(write=True) as db:
-        job = db.execute("SELECT * FROM jobs WHERE status='queued' ORDER BY created, rowid LIMIT 1").fetchone()
+        job = db.execute(order, arguments).fetchone()
         if job:
             message = ("Preparing sample archive…" if job["kind"] == "library"
                        else "Preparing track…" if job["kind"] == "track"
@@ -108,11 +138,49 @@ def claim():
                        if job["kind"] == "render"
                        else "Measuring loudness…")
             claimed = db.execute(
-                "UPDATE jobs SET status='running', message=? WHERE id=? AND status='queued'",
+                "UPDATE jobs SET status='running', message=?, updated=unixepoch(), "
+                "attempts=attempts+1 WHERE id=? AND status='queued'",
                 (message, job["id"])).rowcount
             if not claimed:
                 job = None
     return job
+
+
+def stale_running(now=None):
+    """Running jobs whose heartbeat is older than their kind's threshold."""
+    if now is None:
+        now = int(time.time())
+    with database() as db:
+        rows = db.execute(
+            "SELECT id, kind, attempts, created, updated FROM jobs "
+            "WHERE status IN ('running','downloading')").fetchall()
+    stale = []
+    for row in rows:
+        threshold = STALE_SECONDS.get(row["kind"], STALE_DEFAULT_SECONDS)
+        if now - (row["updated"] or row["created"] or now) > threshold:
+            stale.append(dict(row))
+    return stale
+
+
+def expire(job, message=HUNG_MESSAGE):
+    """Stop a hung job: cancel it, or fail it once it exhausts its attempts.
+
+    Cancellation is cooperative — the job loop raises Canceled at its
+    next require_running() checkpoint. Returns the new status, or None
+    when the job was no longer running.
+    """
+    with database(write=True) as db:
+        row = db.execute(
+            "SELECT attempts FROM jobs WHERE id=? AND status IN ('running','downloading')",
+            (job,)).fetchone()
+        if row is None:
+            return None
+        status = "failed" if row["attempts"] >= MAX_ATTEMPTS else "canceled"
+        db.execute(
+            "UPDATE jobs SET status=?, message=?, finished=unixepoch(), updated=unixepoch() "
+            "WHERE id=? AND status IN ('running','downloading')",
+            (status, message[:2000], job))
+    return status
 
 
 def cleanup_stale_uploads():
@@ -207,6 +275,15 @@ def cleanup_finished_jobs():
 
 def cleanup_startup():
     with database(write=True) as db:
+        # Requeue interrupted work, but fail jobs that already used up
+        # their attempts so a poison job cannot crash-loop the worker.
+        exhausted = [row["id"] for row in db.execute(
+            "SELECT id FROM jobs WHERE status IN ('running','downloading') AND attempts>=?",
+            (MAX_ATTEMPTS,))]
+        for job in exhausted:
+            db.execute(
+                "UPDATE jobs SET status='failed', message=?, finished=unixepoch(), "
+                "updated=unixepoch() WHERE id=?", (HUNG_MESSAGE, job))
         db.execute("UPDATE jobs SET status='queued' WHERE status='running'")
         db.execute("UPDATE jobs SET status='queued', received=0, message='Waiting to download.' "
                    "WHERE kind IN ('library','track') AND status='downloading'")

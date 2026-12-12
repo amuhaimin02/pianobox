@@ -1809,6 +1809,112 @@ class HubTest(unittest.TestCase):
             self.assertIsNone(jobs.claim())
         self.assertEqual(writes, [False])
 
+    def _queue_job(self, job_id, kind, status="queued", attempts=0):
+        with state.database(write=True) as db:
+            db.execute(
+                "INSERT INTO jobs (id,kind,status,name,attempts) VALUES (?,?,?,?,?)",
+                (job_id, kind, status, job_id, attempts))
+
+    def _job_status(self, job_id):
+        with state.database() as db:
+            return db.execute("SELECT status,message,attempts,updated FROM jobs WHERE id=?",
+                              (job_id,)).fetchone()
+
+    def test_lane_claim_only_claims_its_kinds(self):
+        self._queue_job("lane-library", "library")
+        self._queue_job("lane-suggest", "suggest_gain")
+        claimed = jobs.claim(("suggest_gain",))
+        self.assertEqual(claimed["id"], "lane-suggest")
+        row = self._job_status("lane-suggest")
+        self.assertEqual((row["status"], row["attempts"]), ("running", 1))
+        self.assertIsNotNone(row["updated"])
+        self.assertIsNone(jobs.claim(("render",)))
+        self.assertEqual(jobs.claim()["id"], "lane-library")
+
+    def test_suggest_lane_runs_while_import_is_blocked(self):
+        self._queue_job("blocked-import", "library")
+        self._queue_job("quick-suggest", "suggest_gain")
+        import_entered, release_import, suggest_done = Event(), Event(), Event()
+
+        def blocked_import(job):
+            import_entered.set()
+            release_import.wait(10)
+
+        def quick_suggest(job):
+            suggest_done.set()
+
+        stop = Event()
+        threads = [
+            threading.Thread(target=worker._lane_loop, args=("imports", ("library",), stop),
+                             daemon=True),
+            threading.Thread(target=worker._lane_loop, args=("analysis", ("suggest_gain",), stop),
+                             daemon=True),
+        ]
+        with patch.object(worker, "import_library", side_effect=blocked_import), \
+                patch.object(worker, "suggest_gain", side_effect=quick_suggest):
+            for thread in threads:
+                thread.start()
+            try:
+                self.assertTrue(import_entered.wait(5))
+                self.assertTrue(suggest_done.wait(5))
+            finally:
+                release_import.set()
+                stop.set()
+                for thread in threads:
+                    thread.join(5)
+        self.assertTrue(all(not thread.is_alive() for thread in threads))
+
+    def test_watchdog_expires_only_stale_running_jobs(self):
+        self._queue_job("stale-suggest", "suggest_gain", status="running")
+        self._queue_job("poison-library", "library", status="running",
+                        attempts=jobs.MAX_ATTEMPTS)
+        self._queue_job("fresh-render", "render", status="running")
+        with state.database(write=True) as db:
+            db.execute("UPDATE jobs SET updated=unixepoch()-10000 "
+                       "WHERE id IN ('stale-suggest','poison-library')")
+        worker.watchdog_once()
+        stale = self._job_status("stale-suggest")
+        self.assertEqual(stale["status"], "canceled")
+        self.assertIn("stopped responding", stale["message"])
+        self.assertEqual(self._job_status("poison-library")["status"], "failed")
+        self.assertEqual(self._job_status("fresh-render")["status"], "running")
+
+    def test_watchdog_kills_registered_process_group(self):
+        self._queue_job("stale-render", "render", status="running")
+        with state.database(write=True) as db:
+            db.execute("UPDATE jobs SET updated=unixepoch()-10000 WHERE id='stale-render'")
+        process = subprocess.Popen(["sleep", "30"], start_new_session=True)
+        worker._register_process("stale-render", process.pid)
+        self.addCleanup(worker._unregister_process, "stale-render")
+        try:
+            worker.watchdog_once()
+            self.assertNotEqual(process.wait(timeout=5), 0)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=5)
+        self.assertEqual(self._job_status("stale-render")["status"], "canceled")
+
+    def test_watchdog_restarts_worker_when_job_ignores_cancellation(self):
+        self._queue_job("stuck-job", "library", status="canceled")
+        waited = Event()
+        thread = threading.Thread(target=lambda: waited.wait(30), daemon=True)
+        thread.start()
+        worker._ACTIVE["stuck-job"] = {
+            "thread": thread, "deadline": time.monotonic() - 1}
+        self.addCleanup(worker._ACTIVE.pop, "stuck-job", None)
+        self.addCleanup(waited.set)
+        exits = []
+        worker.watchdog_once(exit_fn=exits.append)
+        self.assertEqual(exits, [1])
+
+    def test_cleanup_startup_fails_jobs_that_exhausted_attempts(self):
+        self._queue_job("poison", "library", status="running", attempts=jobs.MAX_ATTEMPTS)
+        self._queue_job("retryable", "library", status="running", attempts=1)
+        jobs.cleanup_startup()
+        self.assertEqual(self._job_status("poison")["status"], "failed")
+        self.assertEqual(self._job_status("retryable")["status"], "queued")
+
     def test_missing_controls_use_defaults(self):
         with state.database(write=True) as db:
             loaded = json.loads(db.execute("SELECT value FROM settings WHERE id=1").fetchone()[0])

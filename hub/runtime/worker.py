@@ -1,4 +1,9 @@
-"""Single, lower-priority worker for downloads, imports, and gain suggestions."""
+"""Laned, lower-priority worker for downloads, imports, renders, and gain suggestions.
+
+Each lane reserves its slots for its job kinds, so a long download
+cannot starve a gain suggestion (or vice versa). A watchdog thread
+expires jobs whose heartbeat goes stale; see jobs.stale_running.
+"""
 
 import json
 import logging
@@ -28,6 +33,57 @@ DOWNLOAD_CHUNK = 1024 * 1024
 MAINTENANCE_SECONDS = 1.0
 FFMPEG = shutil.which("ffmpeg")
 LOG = logging.getLogger(__name__)
+
+# (lane name, job kinds served, reserved slots). Analysis gets its own
+# slot so interactive gain suggestions never queue behind transfers or
+# renders; renders are CPU-saturated, so extra slots would only share
+# the same cores more thinly.
+LANES = (
+    ("analysis", ("suggest_gain",), 1),
+    ("imports", ("library", "track"), 2),
+    ("renders", ("render",), 1),
+)
+WATCHDOG_POLL_SECONDS = 10
+# After the watchdog cancels a hung job cooperatively (and kills its
+# subprocess group), the lane thread gets this long to leave. A thread
+# still alive after that is stuck in an uninterruptible call, so the
+# watchdog restarts the whole worker process instead.
+WATCHDOG_GRACE_SECONDS = 120
+_REGISTRY_LOCK = threading.Lock()
+_ACTIVE = {}
+_PROCESSES = {}
+
+
+def _register_active(job):
+    with _REGISTRY_LOCK:
+        _ACTIVE[job] = {"thread": threading.current_thread(), "deadline": None}
+
+
+def _unregister_active(job):
+    with _REGISTRY_LOCK:
+        _ACTIVE.pop(job, None)
+
+
+def _register_process(job, pgid):
+    with _REGISTRY_LOCK:
+        _PROCESSES[job] = pgid
+
+
+def _unregister_process(job, pgid=None):
+    with _REGISTRY_LOCK:
+        if pgid is None or _PROCESSES.get(job) == pgid:
+            _PROCESSES.pop(job, None)
+
+
+def _kill_process_group(job):
+    with _REGISTRY_LOCK:
+        pgid = _PROCESSES.get(job)
+    if pgid is None:
+        return
+    try:
+        os.killpg(pgid, signal.SIGKILL)
+    except OSError:
+        pass
 
 
 def human_size(count):
@@ -296,6 +352,7 @@ def import_track(job):
         os.chown(target, -1, TRACKS.stat().st_gid)
         target.chmod(0o640)
         if not info.get("peaks") and (RELEASE / "bin" / "pianobox-engine").is_file():
+            jobs.update(token)
             try:
                 info["peaks"], info["peaks_per_second"] = track_peaks(target)
             except ValueError:
@@ -391,6 +448,7 @@ def suggest_gain(job):
                                 "TMPDIR": str(WORK)}
             with subprocess.Popen(args, env=env,
                                   stdout=output, stderr=subprocess.STDOUT, start_new_session=True) as process:
+                _register_process(job["id"], process.pid)
                 try:
                     deadline = time.monotonic() + 900
                     while process.poll() is None:
@@ -401,6 +459,7 @@ def suggest_gain(job):
                 finally:
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
+                    _unregister_process(job["id"], process.pid)
         report = log.read_text(errors="replace")
         measurement = re.search(r"^gain_db=(-?\d+(?:\.\d+)?)$", report, re.M)
         if process.returncode != 0 or measurement is None:
@@ -443,6 +502,7 @@ def render_download(job):
                  str(source), str(output if fmt == "wav" else rendered)],
                 stdout=subprocess.PIPE, stderr=errors, text=True,
                 start_new_session=True)
+            _register_process(token, process.pid)
             selector = selectors.DefaultSelector()
             selector.register(process.stdout, selectors.EVENT_READ)
             progress = 0
@@ -494,6 +554,8 @@ def render_download(job):
                size=output.stat().st_size, result=output.name)
         complete = True
     finally:
+        if process is not None:
+            _unregister_process(token, process.pid)
         if process is not None and process.poll() is None:
             os.killpg(process.pid, signal.SIGKILL)
             process.wait()
@@ -506,11 +568,19 @@ def render_download(job):
 def maintain_recordings_and_snapshot():
     failures = 0
     next_recordings = 0.0
+    next_cleanup = time.monotonic() + 60
     while True:
         try:
             state.sync_engine_state()
         except Exception:
             LOG.exception("Could not publish the engine snapshot.")
+        if time.monotonic() >= next_cleanup:
+            try:
+                jobs.cleanup_stale_uploads()
+                jobs.cleanup_finished_jobs()
+            except Exception:
+                LOG.exception("Could not clean up jobs.")
+            next_cleanup = time.monotonic() + 60
         if time.monotonic() >= next_recordings:
             try:
                 recording_library.sync_recordings()
@@ -523,6 +593,82 @@ def maintain_recordings_and_snapshot():
         time.sleep(MAINTENANCE_SECONDS)
 
 
+def _run_job(job):
+    _register_active(job["id"])
+    try:
+        if job["kind"] == "library":
+            if job["url"]:
+                name = download(job)
+                job = dict(job) | {"name": name}
+                jobs.update(job["id"], "Extracting the archive…", status="running")
+            import_library(job)
+        elif job["kind"] == "track":
+            if job["url"]:
+                name = download(job)
+                job = dict(job) | {"name": name}
+                jobs.update(job["id"], "Checking the audio file…", status="running")
+            import_track(job)
+        elif job["kind"] == "render":
+            jobs.update(job["id"], f"Preparing {('MP3' if job['format'] == 'mp3' else 'WAV')}…",
+                   status="running")
+            render_download(job)
+        else:
+            suggest_gain(job)
+    except jobs.Canceled:
+        pass
+    except Exception as error:
+        jobs.fail(job["id"], str(error))
+    finally:
+        _unregister_active(job["id"])
+        if job["kind"] in jobs.IMPORT_KINDS:
+            (WORK / f'{job["id"]}.part').unlink(missing_ok=True)
+
+
+def _lane_loop(name, kinds, stop=None):
+    while stop is None or not stop.is_set():
+        try:
+            job = jobs.claim(kinds)
+        except Exception:
+            LOG.exception("Could not claim %s work.", name)
+            time.sleep(1.0)
+            continue
+        if not job:
+            time.sleep(0.5)
+            continue
+        _run_job(job)
+
+
+def watchdog_once(exit_fn=None):
+    """Expire hung jobs; restart the worker if one ignores cancellation."""
+    for row in jobs.stale_running():
+        _kill_process_group(row["id"])
+        status = jobs.expire(row["id"])
+        if status:
+            LOG.warning("Stopped hung %s job %s (%s).", row["kind"], row["id"], status)
+            with _REGISTRY_LOCK:
+                active = _ACTIVE.get(row["id"])
+                if active is not None:
+                    active["deadline"] = time.monotonic() + WATCHDOG_GRACE_SECONDS
+    now = time.monotonic()
+    with _REGISTRY_LOCK:
+        active = list(_ACTIVE.items())
+    for job_id, info in active:
+        if (info["deadline"] is not None and now >= info["deadline"]
+                and info["thread"].is_alive()):
+            LOG.error("Job %s ignored cancellation; restarting the worker.", job_id)
+            (exit_fn or os._exit)(1)
+            return
+
+
+def _watchdog_loop():
+    while True:
+        try:
+            watchdog_once()
+        except Exception:
+            LOG.exception("Watchdog check failed.")
+        time.sleep(WATCHDOG_POLL_SECONDS)
+
+
 def main():
     jobs.cleanup_startup()
     control_service.start()
@@ -530,42 +676,19 @@ def main():
     start_peaks_backfill()
     threading.Thread(target=maintain_recordings_and_snapshot,
                      name="pianobox-state", daemon=True).start()
-    next_cleanup = time.monotonic() + 60
-    while True:
-        if time.monotonic() >= next_cleanup:
-            jobs.cleanup_stale_uploads()
-            jobs.cleanup_finished_jobs()
-            next_cleanup = time.monotonic() + 60
-        job = jobs.claim()
-        if not job:
-            time.sleep(0.5)
-            continue
-        try:
-            if job["kind"] == "library":
-                if job["url"]:
-                    name = download(job)
-                    job = dict(job) | {"name": name}
-                    jobs.update(job["id"], "Extracting the archive…", status="running")
-                import_library(job)
-            elif job["kind"] == "track":
-                if job["url"]:
-                    name = download(job)
-                    job = dict(job) | {"name": name}
-                    jobs.update(job["id"], "Checking the audio file…", status="running")
-                import_track(job)
-            elif job["kind"] == "render":
-                jobs.update(job["id"], f"Preparing {('MP3' if job['format'] == 'mp3' else 'WAV')}…",
-                       status="running")
-                render_download(job)
-            else:
-                suggest_gain(job)
-        except jobs.Canceled:
-            pass
-        except Exception as error:
-            jobs.fail(job["id"], str(error))
-        finally:
-            if job["kind"] in jobs.IMPORT_KINDS:
-                (WORK / f'{job["id"]}.part').unlink(missing_ok=True)
+    threads = []
+    for name, kinds, slots in LANES:
+        for index in range(slots):
+            thread = threading.Thread(
+                target=_lane_loop, args=(name, kinds),
+                name=f"pianobox-{name}-{index + 1}", daemon=True)
+            thread.start()
+            threads.append(thread)
+    threading.Thread(target=_watchdog_loop, name="pianobox-watchdog", daemon=True).start()
+    while all(thread.is_alive() for thread in threads):
+        time.sleep(1.0)
+    LOG.error("A worker lane stopped; restarting the worker.")
+    os._exit(1)
 
 
 if __name__ == "__main__":

@@ -127,7 +127,8 @@ CREATE TABLE IF NOT EXISTS jobs (
   created INTEGER NOT NULL DEFAULT (unixepoch()), size INTEGER NOT NULL DEFAULT 0,
   received INTEGER NOT NULL DEFAULT 0, checksum INTEGER NOT NULL DEFAULT 0,
   fingerprint TEXT, instrument INTEGER, result TEXT, message TEXT, url TEXT,
-  recording TEXT, library TEXT, path TEXT, format TEXT, finished INTEGER
+  recording TEXT, library TEXT, path TEXT, format TEXT, finished INTEGER,
+  updated INTEGER, attempts INTEGER NOT NULL DEFAULT 0
 );
 CREATE INDEX IF NOT EXISTS jobs_by_status ON jobs(status, created);
 """
@@ -271,6 +272,13 @@ def initialize():
         pass
     with database() as db:
         db.executescript(SCHEMA)
+        # CREATE TABLE IF NOT EXISTS leaves older databases without new
+        # columns; add the job watchdog columns idempotently.
+        columns = {row[1] for row in db.execute("PRAGMA table_info(jobs)")}
+        if "updated" not in columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN updated INTEGER")
+        if "attempts" not in columns:
+            db.execute("ALTER TABLE jobs ADD COLUMN attempts INTEGER NOT NULL DEFAULT 0")
         initialize_revisions(db)
         db.execute("INSERT OR IGNORE INTO settings VALUES (1, ?)", (json.dumps(DEFAULTS),))
     sync_engine_state(force=True)
