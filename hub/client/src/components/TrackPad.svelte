@@ -211,6 +211,7 @@
     context.rect(width / 2, 0, width / 2, height)
     context.clip()
     context.translate(dx, 0)
+    context.fillStyle = colors.accent
     context.globalAlpha = 0.9
     context.fill(path)
     context.restore()
