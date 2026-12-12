@@ -151,7 +151,8 @@ and their audio samples, or paste a direct download link. Once it's
 imported, choose an SFZ file from the archive and select
 **Save instrument**. To balance a sound automatically, select **Suggest**
 beside the pre-gain slider; PianoBox measures the sound and applies the
-correction.
+correction, leaving headroom under the limiter so the loudest notes stay
+clean.
 
 | Library | Sound | Size | Licence |
 | --- | --- | --- | --- |

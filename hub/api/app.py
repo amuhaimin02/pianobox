@@ -65,6 +65,22 @@ ERROR_MESSAGES = {
 INVALID_REQUEST = "That request couldn’t be understood. Refresh the page and try again."
 
 
+def suggest_gain_view(row):
+    """Return a gain job with the slider value in `result` and the report in `details`."""
+    item = dict(row)
+    details = {}
+    try:
+        parsed = json.loads(item["result"]) if item["result"] else None
+    except (TypeError, ValueError):
+        parsed = None
+    if isinstance(parsed, dict):
+        details = parsed
+        gain = details.pop("gain_db", None)
+        item["result"] = None if gain is None else str(gain)
+    item["details"] = details
+    return item
+
+
 def create_app():
     app = Flask(__name__, static_folder=None)
     app.config.update(MAX_CONTENT_LENGTH=CHUNK)
@@ -212,7 +228,8 @@ def create_app():
                 if row["name"] not in names:
                     names.append(row["name"])
             return jsonify(instruments=[dict(row) for row in instruments(db)],
-                           suggest_gains={row["instrument"]: dict(row) for row in suggestions}, usage=usage)
+                           suggest_gains={row["instrument"]: suggest_gain_view(row) for row in suggestions},
+                           usage=usage)
 
     @app.get("/presets")
     def presets():
@@ -1154,7 +1171,7 @@ def create_app():
                              (job,)).fetchone()
         if not row:
             abort(404, "This loudness check is no longer available.")
-        return jsonify(dict(row))
+        return jsonify(suggest_gain_view(row))
 
     @app.post("/instruments/<int:instrument>/suggest_gain")
     def start_suggest_gain(instrument):

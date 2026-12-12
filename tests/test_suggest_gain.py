@@ -48,7 +48,7 @@ def make_args(**overrides):
         "target_peak": -2.0,
         "target_lufs": -17.0,
         "limiter_threshold": -1.0,
-        "chord_overshoot": 1.0,
+        "peak_headroom": 1.0,
         "allow_limiting": False,
         "peak_safe": False,
         "min_gain": -20.0,
@@ -72,26 +72,43 @@ class ReportTest(unittest.TestCase):
                                   return_value=loudness), \
                 mock.patch.object(
                     suggest_gain, "true_peak",
-                    side_effect=lambda channels: peaks[len(channels[0])]):
+                    side_effect=lambda channels: peaks.get(len(channels[0]), -12.0)):
             output = io.StringIO()
             with contextlib.redirect_stdout(output), \
                     contextlib.redirect_stderr(io.StringIO()):
                 suggest_gain.report(make_args(**arg_overrides), "unused.wav", windows)
         return output.getvalue()
 
-    def test_expressive_gain_matches_loudness_when_chord_peak_allows(self):
-        output = self.run_report(peaks={336000: -6.0, 192000: -3.0})
+    def test_headroom_gain_reserves_a_db_below_the_limiter_ceiling(self):
+        output = self.run_report(peaks={336000: -6.0, 144000: -9.0, 192000: -3.0})
         lines = output.splitlines()
-        self.assertIn("mode=expressive", lines)
-        self.assertIn("gain_db=3", lines)
+        self.assertIn("mode=headroom", lines)
+        self.assertIn("headroom_ceiling_dbtp=-2.00", lines)
+        self.assertIn("headroom_gain_db=1", lines)
+        self.assertIn("gain_db=1", lines)
+        self.assertIn("capped_by=peak-headroom", lines)
 
-    def test_expressive_gain_is_limited_by_loudness_match(self):
+    def test_headroom_gain_includes_the_velocity_127_single_note(self):
+        output = self.run_report(loudness=-24.0,
+                                 peaks={336000: -12.0, 144000: -0.5, 192000: -12.0})
+        lines = output.splitlines()
+        self.assertIn("loudness_gain_db=7", lines)
+        self.assertIn("headroom_gain_db=-1.5", lines)
+        self.assertIn("gain_db=-1.5", lines)
+        self.assertIn("capped_by=peak-headroom", lines)
+
+    def test_headroom_gain_is_limited_by_loudness_match(self):
         output = self.run_report(loudness=-23.0, peaks={336000: -12.0, 192000: -12.0})
-        self.assertIn("gain_db=6", output.splitlines())
+        lines = output.splitlines()
+        self.assertIn("gain_db=6", lines)
+        self.assertIn("capped_by=loudness", lines)
 
     def test_gain_is_clamped_to_the_slider_range(self):
-        output = self.run_report(loudness=-40.0, peaks={336000: -30.0, 192000: -30.0})
-        self.assertIn("gain_db=20", output.splitlines())
+        output = self.run_report(loudness=-40.0,
+                                 peaks={336000: -30.0, 144000: -30.0, 192000: -30.0})
+        lines = output.splitlines()
+        self.assertIn("gain_db=20", lines)
+        self.assertIn("capped_by=slider", lines)
 
     def test_peak_safe_mode_uses_the_single_note_peak(self):
         output = self.run_report(peaks={336000: -6.0, 192000: -3.0},

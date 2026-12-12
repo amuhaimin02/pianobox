@@ -711,6 +711,30 @@ class HubTest(unittest.TestCase):
         self.assertNotIn("scans", listed)
         self.assertEqual(listed["suggest_gains"][str(item["id"])]["id"], first.json["id"])
 
+    def test_suggest_gain_report_is_exposed_beside_the_slider_value(self):
+        token = self.import_file(package())
+        item = self.add_instrument(token, "tone.sfz", "Tone")
+        job = self.client.post(f"/instruments/{item['id']}/suggest_gain").json
+        measurement = {"gain_db": "-2.5", "mode": "headroom",
+                       "capped_by": "peak-headroom", "loudness_lufs": "-19.4"}
+        with state.database(write=True) as db:
+            db.execute("UPDATE jobs SET status='done', result=? WHERE id=?",
+                       (json.dumps(measurement), job["id"]))
+        fetched = self.client.get(f"/suggest_gains/{job['id']}").json
+        self.assertEqual(fetched["status"], "done")
+        self.assertEqual(fetched["result"], "-2.5")
+        self.assertEqual(fetched["details"]["capped_by"], "peak-headroom")
+        listed = self.client.get("/instruments").json["suggest_gains"][str(item["id"])]
+        self.assertEqual(listed["result"], "-2.5")
+        self.assertEqual(listed["details"]["mode"], "headroom")
+
+        # Rows written before the report existed keep returning the bare value.
+        with state.database(write=True) as db:
+            db.execute("UPDATE jobs SET result='3' WHERE id=?", (job["id"],))
+        legacy = self.client.get(f"/suggest_gains/{job['id']}").json
+        self.assertEqual(legacy["result"], "3")
+        self.assertEqual(legacy["details"], {})
+
     def test_presets_layers_split_and_snapshot(self):
         token = self.import_file(two_instrument_package())
         upper = self.add_instrument(token, "a.sfz", "Upper")

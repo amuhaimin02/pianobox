@@ -460,12 +460,13 @@ def suggest_gain(job):
                     if process.poll() is None:
                         os.killpg(process.pid, signal.SIGKILL)
                     _unregister_process(job["id"], process.pid)
-        report = log.read_text(errors="replace")
-        measurement = re.search(r"^gain_db=(-?\d+(?:\.\d+)?)$", report, re.M)
-        if process.returncode != 0 or measurement is None:
-            LOG.warning("Loudness check failed for %s:\n%s", sample, report[-2000:])
+        output = log.read_text(errors="replace")
+        fields = dict(re.findall(r"^([a-z0-9_]+)=(.*)$", output, re.M))
+        if process.returncode != 0 or not re.fullmatch(r"-?\d+(?:\.\d+)?", fields.get("gain_db", "")):
+            LOG.warning("Loudness check failed for %s:\n%s", sample, output[-2000:])
             raise ValueError("This sound couldn’t be measured. Try again.")
-        jobs.update(job["id"], "Loudness check ready.", status="done", result=measurement[1])
+        jobs.update(job["id"], "Loudness check ready.", status="done",
+                    result=json.dumps(fields, separators=(",", ":")))
     finally:
         log.unlink(missing_ok=True)
 

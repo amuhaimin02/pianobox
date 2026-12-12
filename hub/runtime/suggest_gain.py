@@ -256,6 +256,7 @@ def report(args, wav_path, windows):
 
     single = section("single")
     reference = section("reference")
+    chord = section(80)
     single_peak = peak_db(sample_peak(single))
     loudness = integrated_loudness(rate, reference)
     if not math.isfinite(single_peak) or not math.isfinite(loudness):
@@ -263,47 +264,57 @@ def report(args, wav_path, windows):
 
     peak_gain = round(args.target_peak - single_peak, 1)
     loudness_gain = round(args.target_lufs - loudness, 1)
-    chord_sections = {80: section(80)}
+    # The calibration phrase never runs through the live limiter, so every
+    # measured peak, including the full-velocity single note, must stay inside
+    # the headroom budget below its ceiling.
+    true_peaks = {"reference": true_peak(reference), "single": true_peak(single),
+                  "chord": true_peak(chord)}
+    headroom_ceiling = args.limiter_threshold - args.peak_headroom
+    headroom_gain = math.floor(2 * (headroom_ceiling - max(true_peaks.values()))) / 2
+
     reference_clipped = sample_peak(reference) >= 32767
-    chord_clipped = sample_peak(chord_sections[80]) >= 32767
+    chord_clipped = sample_peak(chord) >= 32767
     single_clipped = sample_peak(single) >= 32767
     calibration_peak_clipped = single_clipped if args.peak_safe else chord_clipped
     if reference_clipped or (calibration_peak_clipped and not args.allow_limiting):
-        fail("The 16-bit recording hit full scale during calibration. "
-             "Lower the instrument's pre-gain and use Suggest again.")
+        fail("The 16-bit calibration recording hit full scale, so peak headroom can’t be measured. "
+             "The sound’s samples are already at full scale.")
 
-    chord_peaks = {velocity: true_peak(samples) for velocity, samples in chord_sections.items()}
-    reference_peak = true_peak(reference)
-    chord_limit = args.limiter_threshold + args.chord_overshoot
-    chord_gain = math.floor(2 * (chord_limit - max(reference_peak, chord_peaks[80]))) / 2
     if args.allow_limiting:
-        mode, gain = "loudness", loudness_gain
+        mode, limit, candidate = "loudness", None, "loudness"
     elif args.peak_safe:
-        mode, gain = "peak-safe", min(peak_gain, loudness_gain)
+        mode, limit = "peak-safe", peak_gain
+        candidate = "single-peak" if peak_gain <= loudness_gain else "loudness"
     else:
-        mode, gain = "expressive", min(chord_gain, loudness_gain)
-
+        mode, limit = "headroom", headroom_gain
+        candidate = "peak-headroom" if headroom_gain <= loudness_gain else "loudness"
+    gain = loudness_gain if limit is None else min(limit, loudness_gain)
+    capped_by = candidate if args.min_gain <= gain <= args.max_gain else "slider"
     gain = max(args.min_gain, min(args.max_gain, gain))
     peak_after_gain = single_peak + gain
-    limiter_reduction = max(0.0, peak_after_gain - args.limiter_threshold)
+    # The limiter sees the whole phrase, so report the loudest true peak against
+    # its ceiling rather than the single-note sample peak.
+    limiter_reduction = max(0.0, max(true_peaks.values()) + gain - args.limiter_threshold)
     print(f"path={args.sfz}")
     print(f"mode={mode}")
+    print(f"capped_by={capped_by}")
     print(f"peak_dbfs={single_peak:.2f}")
     print(f"loudness_lufs={loudness:.2f}")
     print(f"target_peak_dbfs={args.target_peak:.2f}")
     print(f"target_lufs={args.target_lufs:.2f}")
     print(f"peak_gain_db={peak_gain:g}")
     print(f"loudness_gain_db={loudness_gain:g}")
-    print(f"chord_gain_db={chord_gain:g}")
+    print(f"headroom_gain_db={headroom_gain:g}")
     print(f"gain_db={gain:g}")
     print(f"peak_after_gain_dbfs={peak_after_gain:.2f}")
     print(f"limiter_reduction_db={limiter_reduction:.1f}")
     print(f"limiter_threshold_dbtp={args.limiter_threshold:.2f}")
-    print(f"chord_overshoot_budget_db={args.chord_overshoot:.2f}")
-    for velocity, peak in chord_peaks.items():
-        print(f"chord_{velocity}_peak_before_gain_dbtp={peak:.2f}")
-        print(f"chord_{velocity}_peak_after_gain_dbtp={peak + gain:.2f}")
-        print(f"chord_{velocity}_overshoot_db={max(0.0, peak + gain - args.limiter_threshold):.2f}")
+    print(f"peak_headroom_db={args.peak_headroom:.2f}")
+    print(f"headroom_ceiling_dbtp={headroom_ceiling:.2f}")
+    for name, peak in true_peaks.items():
+        print(f"{name}_true_peak_dbtp={peak:.2f}")
+        print(f"{name}_peak_after_gain_dbtp={peak + gain:.2f}")
+        print(f"{name}_overshoot_db={max(0.0, peak + gain - headroom_ceiling):.2f}")
     if single_clipped or chord_clipped:
         print("note=The raw 16-bit recording hit full scale. Peak overshoot may be underestimated.")
 
@@ -343,11 +354,11 @@ def main():
                         help="local renderer executable (default: sfizz_render on PATH)")
     parser.add_argument("--target-peak", "--target", type=float,
                         help="use peak-safe mode with this single-note ceiling in dBFS")
-    parser.add_argument("--target-lufs", type=float, help="loudness target (default: -17 in expressive mode)")
+    parser.add_argument("--target-lufs", type=float, help="loudness target (default: -17 in headroom mode)")
     parser.add_argument("--limiter-threshold", type=float, default=-1.0,
                         help="limiter ceiling in dBTP (default: -1.0)")
-    parser.add_argument("--chord-overshoot", type=float, default=1.0,
-                        help="allowed velocity-80 true peak above the ceiling (default: 1.0 dB)")
+    parser.add_argument("--peak-headroom", type=float, default=1.0,
+                        help="headroom kept below the ceiling for every measured peak (default: 1.0 dB)")
     parser.add_argument("--allow-limiting", action="store_true",
                         help="use the loudness match alone")
     parser.add_argument("--min-gain", type=float, default=-20.0)
@@ -364,12 +375,12 @@ def main():
         args.target_peak = -2.0
     if args.target_lufs is None:
         args.target_lufs = -22.0 if args.peak_safe or args.allow_limiting else -17.0
-    numbers = (args.target_peak, args.target_lufs, args.limiter_threshold, args.chord_overshoot,
+    numbers = (args.target_peak, args.target_lufs, args.limiter_threshold, args.peak_headroom,
                args.min_gain, args.max_gain)
     if not all(math.isfinite(value) for value in numbers):
         parser.error("calibration values must be finite")
-    if args.chord_overshoot < 0 or args.min_gain > args.max_gain:
-        parser.error("expected a nonnegative chord overshoot and an ordered gain range")
+    if args.peak_headroom < 0 or args.min_gain > args.max_gain:
+        parser.error("expected nonnegative peak headroom and an ordered gain range")
 
     sfz_path = os.path.abspath(os.path.join(libraries, args.sfz))
     if not os.path.isfile(sfz_path):
