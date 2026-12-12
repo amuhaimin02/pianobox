@@ -423,6 +423,26 @@ def start_peaks_backfill():
     return thread
 
 
+def suggested_gain(base, current, previous):
+    """Shift a measurement by the offset given to the last suggestion for the sample."""
+    if current is None or previous is None:
+        return base, 0.0
+    if previous["library"] != current["library"] or previous["path"] != current["path"]:
+        return base, 0.0
+    try:
+        details = json.loads(previous["result"]) if previous["result"] else {}
+    except (TypeError, ValueError):
+        details = {}
+    if not isinstance(details, dict):
+        return base, 0.0
+    try:
+        measured = float(details.get("base_gain_db", details["gain_db"]))
+    except (KeyError, TypeError, ValueError):
+        return base, 0.0
+    trim = current["gain_db"] - measured
+    return max(-20.0, min(20.0, base + trim)), trim
+
+
 def suggest_gain(job):
     library = job["library"]
     sample = job["path"]
@@ -465,6 +485,19 @@ def suggest_gain(job):
         if process.returncode != 0 or not re.fullmatch(r"-?\d+(?:\.\d+)?", fields.get("gain_db", "")):
             LOG.warning("Loudness check failed for %s:\n%s", sample, output[-2000:])
             raise ValueError("This sound couldn’t be measured. Try again.")
+        gain, trim = float(fields["gain_db"]), 0.0
+        if job["instrument"] is not None:
+            with database() as db:
+                current = db.execute("SELECT gain_db,library,path FROM instruments WHERE id=?",
+                                     (job["instrument"],)).fetchone()
+                previous = db.execute(
+                    "SELECT library,path,result FROM jobs WHERE kind='suggest_gain' AND instrument=? "
+                    "AND status='done' AND id<>? ORDER BY created DESC, rowid DESC LIMIT 1",
+                    (job["instrument"], job["id"])).fetchone()
+            gain, trim = suggested_gain(gain, current, previous)
+        fields["base_gain_db"] = fields["gain_db"]
+        fields["trim_db"] = round(trim, 1)
+        fields["gain_db"] = f"{round(gain, 1):g}"
         jobs.update(job["id"], "Loudness check ready.", status="done",
                     result=json.dumps(fields, separators=(",", ":")))
     finally:

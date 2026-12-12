@@ -735,6 +735,31 @@ class HubTest(unittest.TestCase):
         self.assertEqual(legacy["result"], "3")
         self.assertEqual(legacy["details"], {})
 
+    def test_suggest_gain_keeps_a_manual_trim(self):
+        token = self.import_file(package())
+        item = self.add_instrument(token, "tone.sfz", "Tone")
+        with state.database(write=True) as db:
+            db.execute("UPDATE instruments SET gain_db=3 WHERE id=?", (item["id"],))
+            db.execute("INSERT INTO jobs (id,kind,status,name,instrument,library,path,result) "
+                       "VALUES ('prior','suggest_gain','done','Tone',?,?,?,?)",
+                       (item["id"], token, "tone.sfz",
+                        json.dumps({"gain_db": "3", "base_gain_db": "11"})))
+        with state.database() as db:
+            current = db.execute("SELECT gain_db,library,path FROM instruments WHERE id=?",
+                                 (item["id"],)).fetchone()
+            previous = db.execute("SELECT library,path,result FROM jobs WHERE id='prior'").fetchone()
+        # The stored measurement is 11 and the person chose 3: keep the -8 dB offset.
+        self.assertEqual(worker.suggested_gain(11.0, current, previous), (3.0, -8.0))
+        self.assertEqual(worker.suggested_gain(9.0, current, previous), (1.0, -8.0))
+        self.assertEqual(worker.suggested_gain(11.0, current, None), (11.0, 0.0))
+        self.assertEqual(worker.suggested_gain(11.0, current, {**dict(previous), "path": "other.sfz"}),
+                         (11.0, 0.0))
+        with state.database(write=True) as db:
+            db.execute("UPDATE jobs SET result='11' WHERE id='prior'")
+        with state.database() as db:
+            legacy = db.execute("SELECT library,path,result FROM jobs WHERE id='prior'").fetchone()
+        self.assertEqual(worker.suggested_gain(11.0, current, legacy), (11.0, 0.0))
+
     def test_presets_layers_split_and_snapshot(self):
         token = self.import_file(two_instrument_package())
         upper = self.add_instrument(token, "a.sfz", "Upper")
