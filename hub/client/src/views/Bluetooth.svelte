@@ -168,7 +168,7 @@
 
       {#if player}
         <div class="bt-player">
-          <NowPlaying title={player.track.title} emptyText="Nothing to play"
+          <NowPlaying title={player.track.title} emptyText="Nothing playing"
                       position={player.position_ms / 1000}
                       duration={player.track.duration_ms / 1000} />
           {#if player.track.duration_ms > 0}

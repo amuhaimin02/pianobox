@@ -1393,7 +1393,7 @@ class HubTest(unittest.TestCase):
 
     def test_bluetooth_player_not_provided_title_is_empty(self):
         # Android's AVRCP stack sends "Not Provided" for a missing title
-        # (nothing playing), which the Hub shows as "Nothing to play".
+        # (nothing playing), which the Hub shows as "Nothing playing".
         def player(title):
             return {"org.bluez.MediaPlayer1": {"Status": "stopped", "Track": {"Title": title}}}
 

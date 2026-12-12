@@ -245,7 +245,7 @@ support is unavailable, with the controls disabled.
   phone, tablet, or computer — PianoBox's own tracks are controlled on the
   Tracks page. Availability depends on the connected device and app. When
   the device reports no track title (including Android's "Not Provided"
-  placeholder when nothing is playing), the page shows **Nothing to play**
+  placeholder when nothing is playing), the page shows **Nothing playing**
   instead of a title.
 - **PianoBox MIDI** is the BLE MIDI service available while Bluetooth is on.
   It is not started when Bluetooth support was disabled at install or when
