@@ -152,8 +152,8 @@ imported, choose an SFZ file from the archive and select
 **Save instrument**. To balance a sound automatically, select **Suggest**
 beside the pre-gain slider; PianoBox measures the sound and applies the
 correction, leaving headroom under the limiter so the loudest notes stay
-clean. A pre-gain you adjust by hand afterwards is kept as an offset the
-next time you run Suggest.
+clean. Bright sounds get a small extra trim so they don't overpower warmer
+ones.
 
 | Library | Sound | Size | Licence |
 | --- | --- | --- | --- |

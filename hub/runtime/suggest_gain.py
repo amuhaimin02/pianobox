@@ -5,6 +5,8 @@ import argparse
 import array
 import math
 import os
+import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -15,6 +17,9 @@ SAMPLE_RATE = 48000
 PERIOD_SIZE = 512
 VOICES = 64
 PHRASE_END_MS = 14000
+BRIGHTNESS_KNEE_HZ = 1600.0
+BRIGHTNESS_SLOPE_DB_PER_HZ = 0.007
+BRIGHTNESS_LIMIT_DB = 8.0
 VOICINGS = (
     (36, 48, 55, 60, 64, 67, 72),
     (29, 41, 48, 57, 60, 65, 69),
@@ -241,6 +246,34 @@ def integrated_loudness(rate, channels):
     return loudness(sum(gated) / len(gated))
 
 
+def spectral_centroid(path, start_ms, end_ms):
+    """Average spectral centroid of a rendered section, or None when unavailable."""
+    ffmpeg = shutil.which("ffmpeg")
+    if not ffmpeg:
+        return None
+    try:
+        result = subprocess.run(
+            [ffmpeg, "-hide_banner", "-nostats",
+             "-ss", f"{start_ms / 1000:.3f}", "-t", f"{(end_ms - start_ms) / 1000:.3f}",
+             "-i", path, "-af", "aspectralstats=measure=centroid,ametadata=mode=print",
+             "-f", "null", "-"],
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, check=True)
+    except (OSError, subprocess.CalledProcessError):
+        return None
+    values = [float(value) for value in
+              re.findall(r"aspectralstats\.\d+\.centroid=([0-9.]+)", result.stdout)]
+    values = [value for value in values if value > 0]
+    return sum(values) / len(values) if values else None
+
+
+def brightness_trim(centroid):
+    """Estimate how much louder a bright timbre sounds than its loudness level."""
+    if not centroid:
+        return 0.0
+    return min(BRIGHTNESS_LIMIT_DB,
+               max(0.0, (centroid - BRIGHTNESS_KNEE_HZ) * BRIGHTNESS_SLOPE_DB_PER_HZ))
+
+
 def report(args, wav_path, windows):
     rate, channels = read_wav(wav_path)
     if rate != SAMPLE_RATE:
@@ -289,6 +322,14 @@ def report(args, wav_path, windows):
         mode, limit = "headroom", headroom_gain
         candidate = "peak-headroom" if headroom_gain <= loudness_gain else "loudness"
     gain = loudness_gain if limit is None else min(limit, loudness_gain)
+    # Bright timbres read louder than their K-weighted level, so take a
+    # deterministic trim from the calibration chords' spectral centroid.
+    centroid = spectral_centroid(wav_path, *windows[80])
+    trim = round(brightness_trim(centroid), 1)
+    base = gain
+    if trim:
+        gain = round(gain - trim, 1)
+        candidate = "brightness"
     capped_by = candidate if args.min_gain <= gain <= args.max_gain else "slider"
     gain = max(args.min_gain, min(args.max_gain, gain))
     peak_after_gain = single_peak + gain
@@ -305,6 +346,9 @@ def report(args, wav_path, windows):
     print(f"peak_gain_db={peak_gain:g}")
     print(f"loudness_gain_db={loudness_gain:g}")
     print(f"headroom_gain_db={headroom_gain:g}")
+    print(f"spectral_centroid_hz={(centroid or 0.0):.2f}")
+    print(f"brightness_trim_db={trim:g}")
+    print(f"base_gain_db={base:g}")
     print(f"gain_db={gain:g}")
     print(f"peak_after_gain_dbfs={peak_after_gain:.2f}")
     print(f"limiter_reduction_db={limiter_reduction:.1f}")

@@ -60,7 +60,7 @@ def make_args(**overrides):
 
 class ReportTest(unittest.TestCase):
     def run_report(self, loudness=-20.0, peaks=None, reference_sample=8192,
-                   single_sample=16384, **arg_overrides):
+                   single_sample=16384, centroid=1000.0, **arg_overrides):
         _, windows = suggest_gain.calibration_phrase()
         samples = array.array("h", [0]) * (suggest_gain.PHRASE_END_MS * 48)
         samples[48000] = reference_sample
@@ -70,6 +70,8 @@ class ReportTest(unittest.TestCase):
                                return_value=(48000, [samples, samples])), \
                 mock.patch.object(suggest_gain, "integrated_loudness",
                                   return_value=loudness), \
+                mock.patch.object(suggest_gain, "spectral_centroid",
+                                  return_value=centroid), \
                 mock.patch.object(
                     suggest_gain, "true_peak",
                     side_effect=lambda channels: peaks.get(len(channels[0]), -12.0)):
@@ -117,6 +119,36 @@ class ReportTest(unittest.TestCase):
         self.assertIn("mode=peak-safe", lines)
         self.assertIn("gain_db=-2", lines)
 
+    def test_bright_sound_is_trimmed_below_the_peak_cap(self):
+        output = self.run_report(loudness=-33.4, centroid=2764.2,
+                                 peaks={336000: -17.12, 144000: -23.2, 192000: -13.35})
+        lines = output.splitlines()
+        self.assertIn("base_gain_db=11", lines)
+        self.assertIn("spectral_centroid_hz=2764.20", lines)
+        self.assertIn("brightness_trim_db=8", lines)
+        self.assertIn("gain_db=3", lines)
+        self.assertIn("capped_by=brightness", lines)
+
+    def test_brightness_trim_leaves_warm_sounds_alone(self):
+        output = self.run_report(loudness=-26.0, centroid=1500.0,
+                                 peaks={336000: -11.0, 144000: -11.0, 192000: -11.0})
+        lines = output.splitlines()
+        self.assertIn("brightness_trim_db=0", lines)
+        self.assertIn("gain_db=9", lines)
+        self.assertIn("capped_by=peak-headroom", lines)
+
+    def test_missing_centroid_skips_the_trim(self):
+        output = self.run_report(centroid=None,
+                                 peaks={336000: -6.0, 144000: -9.0, 192000: -3.0})
+        lines = output.splitlines()
+        self.assertIn("brightness_trim_db=0", lines)
+        self.assertIn("gain_db=1", lines)
+
+    def test_brightness_trim_is_capped(self):
+        output = self.run_report(centroid=5000.0,
+                                 peaks={336000: -6.0, 144000: -9.0, 192000: -3.0})
+        self.assertIn("brightness_trim_db=8", output.splitlines())
+
     def test_clipped_reference_fails(self):
         with self.assertRaises(SystemExit):
             self.run_report(reference_sample=32767,
@@ -126,6 +158,15 @@ class ReportTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.run_report(reference_sample=0, single_sample=0,
                             peaks={336000: -6.0, 192000: -3.0})
+
+
+class BrightnessTest(unittest.TestCase):
+    def test_trim_curve(self):
+        self.assertEqual(suggest_gain.brightness_trim(None), 0.0)
+        self.assertEqual(suggest_gain.brightness_trim(1000.0), 0.0)
+        self.assertEqual(suggest_gain.brightness_trim(1600.0), 0.0)
+        self.assertAlmostEqual(suggest_gain.brightness_trim(2000.0), 2.8)
+        self.assertEqual(suggest_gain.brightness_trim(4000.0), 8.0)
 
 
 if __name__ == "__main__":
