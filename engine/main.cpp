@@ -1955,7 +1955,7 @@ int main(int argc, char** argv) {
         std::signal(SIGINT, [](int) { running = 0; });
         std::atomic<bool> jack_down{false};
         std::unique_ptr<jack_client_t, decltype(&jack_client_close)> client(
-            jack_client_open("pianobox", JackNoStartServer, nullptr), jack_client_close);
+            jack_client_open("pianobox-engine", JackNoStartServer, nullptr), jack_client_close);
         if (!client)
             throw std::runtime_error("Cannot connect to the PianoBox JACK server.");
         jack_on_shutdown(client.get(), [](void* flag) { *static_cast<std::atomic<bool>*>(flag) = true; }, &jack_down);

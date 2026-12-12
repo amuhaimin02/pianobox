@@ -19,7 +19,11 @@ from .performance import parse_hw_params, recommend, resolve
 from .state import RELEASE, RUNTIME, SNAPSHOT, STATE, atomic_json, engine as engine_command
 
 # The native probe sets a unique name so it can run beside the live service.
-JACK = os.environ.get("PIANOBOX_JACK_SERVER", "pianobox")
+# The default must differ from the engine's JACK client name
+# ("pianobox-engine" in engine/main.cpp): libjack unlinks
+# /dev/shm/jack_<client>_999_0 on open, so a shared name deletes the server
+# socket and later clients cannot connect.
+JACK = os.environ.get("PIANOBOX_JACK_SERVER", "pianobox-server")
 ALSA_DEVICE = re.compile(r"^card \d+: (\S+) \[(.+?)\], device (\d+): (.+)$")
 RUNNING = True
 RECOMMENDATIONS = {}

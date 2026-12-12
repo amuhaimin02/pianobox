@@ -41,7 +41,7 @@ int main() {
     Probe probe{jack_port_register(client, "keyboard", JACK_DEFAULT_MIDI_TYPE, JackPortIsOutput, 0),
                 jack_port_register(client, "monitor", JACK_DEFAULT_AUDIO_TYPE, JackPortIsInput, 0)};
     jack_set_process_callback(client, process, &probe);
-    if (jack_activate(client) || jack_connect(client, "pianobox:out_L", jack_port_name(probe.audio)))
+    if (jack_activate(client) || jack_connect(client, "pianobox-engine:out_L", jack_port_name(probe.audio)))
         return 1;
     std::cout << "ready" << std::endl;
     std::string line;

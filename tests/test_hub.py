@@ -1728,6 +1728,13 @@ class HubTest(unittest.TestCase):
         with patch.dict(os.environ, {"PIANOBOX_BLUETOOTH": "1"}):
             self.assertTrue(engine_service.bluetooth_enabled())
 
+    def test_jack_server_name_does_not_collide_with_engine_client(self):
+        # engine/main.cpp opens its client as "pianobox-engine" and libjack
+        # unlinks /dev/shm/jack_<client>_999_0 on open; a matching server name
+        # would delete the server socket so the Bluetooth MIDI bridge and
+        # Bluetooth audio clients cannot connect.
+        self.assertNotEqual(engine_service.JACK, "pianobox-engine")
+
     def test_power_normalization(self):
         self.assertEqual(power.normalize(None), power.defaults())
         self.assertEqual(power.normalize({"sleep_minutes": 30}), {"sleep_minutes": 30})

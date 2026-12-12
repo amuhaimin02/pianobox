@@ -125,8 +125,8 @@ public:
     ~JackMidi() { close(); }
 
     void route(bool receiving, bool sending) {
-        connect(in_, input_, "pianobox:ble_midi_in", receiving, true, engine_in_);
-        sending_ = connect(out_, output_, "pianobox:ble_midi_out", sending, false, engine_out_);
+        connect(in_, input_, "pianobox-engine:ble_midi_in", receiving, true, engine_in_);
+        sending_ = connect(out_, output_, "pianobox-engine:ble_midi_out", sending, false, engine_out_);
     }
 
     void end_session() {
