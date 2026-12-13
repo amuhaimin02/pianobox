@@ -1,3 +1,20 @@
+## [0.6.0]
+
+### Added
+
+- Metronome beats per bar now go up to 16, up from 12.
+- Each pedal input can now be set to None, so it has no pedal function. A pedal set to None can still be used as a shortcut input.
+
+### Changed
+
+- Hub pages, panels, dialogs, menus, and toasts now fade and rise briefly instead of changing instantly; cards glide to their new height when content replaces a loading, empty, or failed-load state, list rows glide when reordered, and switching the theme crossfades its colors. With reduced motion turned on, changes are instant.
+- The last chord stays on Home while you release its notes one by one. It fades out only when every note is released; pressing notes during the fade cancels it and restores the last chord unless the notes form a new chord.
+- PianoBox MIDI is now discoverable whenever Bluetooth is on, not only during pairing, so a device list may show both PianoBox Audio (for music playback) and PianoBox MIDI (for a MIDI app) for the same box.
+
+### Fixed
+
+- Fixed Bluetooth pairing being rejected when starting Pair from the Hub; pairing is now accepted during the two-minute Pair window or to renew a device that is already paired, and a device that asks for a PIN during pairing uses 0000.
+
 ## [0.5.0]
 
 ### Changed
