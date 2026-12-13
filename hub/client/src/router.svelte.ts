@@ -14,6 +14,10 @@ class RouterState {
   view = $state.raw<Component>()
   loading = $state(false)
   error = $state('')
+  // Increments on every change of route name so App can key (and enter-animate)
+  // the incoming page. Query-only changes keep the key, so the page does not
+  // remount. Stays 0 for the initial page, which mounts without animation.
+  navKey = $state(0)
 }
 
 export const router = new RouterState()
@@ -154,6 +158,7 @@ async function show(
     try {
       const Component = await load(route)
       if (token !== navigation) return
+      router.navKey++
       router.view = Component
     } catch (error) {
       if (token !== navigation) return

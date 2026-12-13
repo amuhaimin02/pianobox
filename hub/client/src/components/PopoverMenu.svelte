@@ -126,4 +126,11 @@
   border: 0; border-radius: 10px; background: var(--surface);
   color: var(--ink); box-shadow: var(--shadow);
 }
+.popover-menu:popover-open {
+  animation: popover-in .16s cubic-bezier(.215, .61, .355, 1);
+}
+@keyframes popover-in {
+  from { opacity: 0; transform: translateY(-2px) scale(.98); }
+  to { opacity: 1; transform: none; }
+}
 </style>

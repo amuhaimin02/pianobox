@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { CircleCheck, LoaderCircle, Play, Square, TriangleExclamationPoint } from '@lucide/svelte'
+  import AnimatedHeight from './AnimatedHeight.svelte'
   import { createResource } from '../state.svelte.ts'
   import { createSoundPreview } from '../soundPreview.svelte.ts'
   import IconButton from './IconButton.svelte'
@@ -26,6 +27,15 @@
   const entryKey = (entry: { path: string }) => entry.path
   const entryText = (entry: { path: string }) => entry.path.replace(/\.sfz$/i, '')
   const preview = createSoundPreview()
+  // Animate the loading-to-list growth once, then stop so that searching
+  // through the samples does not trail every keystroke.
+  let settled = $state(false)
+  $effect(() => {
+    if (archive.data && !settled) {
+      const timer = setTimeout(() => { settled = true }, 350)
+      return () => clearTimeout(timer)
+    }
+  })
 
   $effect(() => {
     if (!open) untrack(() => preview.stop())
@@ -46,6 +56,7 @@
 </script>
 
 <Modal bind:open title="Samples">
+  <AnimatedHeight enabled={!settled}>
   {#if archive.loading && !archive.data}
     <p class="muted" role="status">Loading samples…</p>
   {:else if archive.error && !archive.data}
@@ -92,6 +103,7 @@
     {/snippet}
   </SearchList>
   {/if}
+  </AnimatedHeight>
 </Modal>
 <Modal bind:open={errorOpen} title="This sample can’t be used" description={failing?.path}>
   <p class="error">{failing?.error}</p>

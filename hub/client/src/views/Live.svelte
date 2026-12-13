@@ -1,5 +1,8 @@
 <script lang="ts">
+  import { cubicOut } from 'svelte/easing'
+  import { fly } from 'svelte/transition'
   import PitchStrip from '../components/PitchStrip.svelte'
+  import { MOTION, motion } from '../motion.ts'
   import VolumeStrip from '../components/VolumeStrip.svelte'
   import Instruments from './live/Instruments.svelte'
   import Presets from './live/Presets.svelte'
@@ -17,12 +20,16 @@
     </VolumeStrip>
   </aside>
   <div class="page-main">
-    {#if current === 'instruments'}
-      <Instruments />
-    {:else if current === 'samples'}
-      <Samples />
-    {:else}
-      <Presets />
-    {/if}
+    {#key current}
+      <div in:fly={{ y: 6, duration: motion(MOTION.panel), easing: cubicOut }}>
+        {#if current === 'instruments'}
+          <Instruments />
+        {:else if current === 'samples'}
+          <Samples />
+        {:else}
+          <Presets />
+        {/if}
+      </div>
+    {/key}
   </div>
 </section>

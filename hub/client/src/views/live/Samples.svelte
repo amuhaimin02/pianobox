@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, FolderOpen, Plus, Trash } from '@lucide/svelte'
+  import AnimatedHeight from '../../components/AnimatedHeight.svelte'
   import CardState from '../../components/CardState.svelte'
   import ConfirmButton from '../../components/ConfirmButton.svelte'
   import DialogActions from '../../components/DialogActions.svelte'
@@ -67,6 +68,7 @@
     </button>
   {/snippet}
   <Imports kind="library" bind:open={importerOpen} />
+  <AnimatedHeight class="list-body" enabled={!query.trim()}>
   {#if filteredLibraries.length}
     <SortList items={filteredLibraries} kind="libraries" sortDisabled={!!query.trim()}>
       {#snippet item(entry)}
@@ -107,6 +109,7 @@
                  ? 'Couldn’t load sample archives.' : 'Loading sample archives…'}
                retry={data.refresh} />
   {/if}
+  </AnimatedHeight>
   <SamplesDialog bind:open={samplesOpen} library={browsed}
                  instruments={instruments.data?.instruments ?? []} onchoose={chooseFile} />
   <InstrumentDialog bind:open={add} initial={initial} initialPath={initialPath}

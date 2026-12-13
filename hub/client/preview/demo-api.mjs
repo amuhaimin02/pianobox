@@ -754,7 +754,7 @@ export function demoApi() {
     }
     if (path === '/presets') return { presets: presetsPayload() }
     if (path === '/metronome') return {
-      metronome, enabled: clicking, limits: { bpm: [30, 500], beats: [0, 12] }, sounds: metronomeSounds,
+      metronome, enabled: clicking, limits: { bpm: [30, 500], beats: [0, 16] }, sounds: metronomeSounds,
     }
     if (path === '/tracking') return trackingSummary()
     if (path.startsWith('/tracking/days/')) return trackingDay(path.split('/').at(-1))

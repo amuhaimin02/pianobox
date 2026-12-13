@@ -36,7 +36,7 @@ class HubState {
   statusAt = $state(performance.now())
   liveKeys = $state.raw<HeldKey[]>([])
   disconnected = $state(false)
-  notice = $state<{ text: string; error: boolean }>()
+  notice = $state<{ text: string; error: boolean; seq: number }>()
   revision = $state(0)
   importRevision = $state(0)
   revisions = $state<Record<string, number>>({})
@@ -46,6 +46,7 @@ export const hub = new HubState()
 const noticeDuration = 5500
 const errorNoticeDuration = 8000
 let noticeTimer: ReturnType<typeof setTimeout> | undefined
+let noticeSeq = 0
 let lastNotice = ''
 let lastNoticeAt = 0
 let statusVersion = 0
@@ -67,7 +68,7 @@ export function inform(text: string, error = false) {
   }
   lastNotice = key
   lastNoticeAt = now
-  hub.notice = { text, error }
+  hub.notice = { text, error, seq: ++noticeSeq }
   clearTimeout(noticeTimer)
   noticeTimer = setTimeout(() => { hub.notice = undefined }, duration)
 }

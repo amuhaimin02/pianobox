@@ -1,5 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
+  import { fade } from 'svelte/transition'
+  import { MOTION, motion } from '../motion.ts'
   import {
     Bluetooth, ChartColumnBig, ChevronRight, Disc3, EighthNotes, KeyboardMusic,
     Metronome, Settings,
@@ -202,7 +204,7 @@
       {/if}
     </div>
     {#if displayKeyboard || displayChords}
-      <div class="keybed">
+      <div class="keybed" in:fade={{ duration: motion(MOTION.panel) }}>
         {#if displayChords}
           <div class="chord" class:chord-only={!displayKeyboard} role="status" aria-live="polite" aria-atomic="true"
                style:--chord-half-fade={chordHalfFadeMs + 'ms'}>

@@ -135,7 +135,7 @@ def load(path):
     if type(bpm) is not int or not 30 <= bpm <= 500:
         raise ValueError("This recording’s file is damaged.")
     beats = document["beats"]
-    if type(beats) is not int or not 0 <= beats <= 12:
+    if type(beats) is not int or not 0 <= beats <= 16:
         raise ValueError("This recording’s file is damaged.")
     created = document["created"]
     if type(created) is not int or created < 0:
@@ -511,7 +511,7 @@ def _variable_length(value):
 
 def midi_bytes(meta, events, name="Recording"):
     bpm = min(500, max(30, int(meta.get("bpm", 120))))
-    beats = min(12, max(0, int(meta.get("beats", 4)))) or 4
+    beats = min(16, max(0, int(meta.get("beats", 4)))) or 4
     track = bytearray()
 
     def meta_event(kind, payload):

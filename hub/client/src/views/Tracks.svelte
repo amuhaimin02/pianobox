@@ -1,6 +1,9 @@
 <script lang="ts">
   import { onDestroy, onMount } from 'svelte'
+  import { fade } from 'svelte/transition'
+  import { MOTION, motion } from '../motion.ts'
   import { LetterA, LetterB, Pencil, Play, Plus, Repeat1, Repeat2, RepeatOff, Save, Shuffle, Square, X } from '@lucide/svelte'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import ConfirmButton from '../components/ConfirmButton.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
@@ -221,6 +224,7 @@
 
 <section class="page page-split tracks-page">
   <aside class="page-side">
+    <AnimatedHeight>
     {#if data.data}
       <Card class="track-card" aria-label="Now playing">
         <VolumeField label="Track volume" volumeKey="track" />
@@ -228,10 +232,10 @@
         <NowPlaying title={title ?? ''} position={position.position}
                     duration={current?.duration || 0} muted={!current?.id}>
           {#if current?.loading}
-            <p class="track-status" role="status">Preparing the track…</p>
+            <p class="track-status" role="status" in:fade={{ duration: motion(MOTION.panel) }}>Preparing the track…</p>
           {/if}
           {#if current?.error}
-            <p class="error track-status" role="status">{current.error}</p>
+            <p class="error track-status" role="status" in:fade={{ duration: motion(MOTION.panel) }}>{current.error}</p>
           {/if}
         </NowPlaying>
 
@@ -301,6 +305,7 @@
                    retry={data.refresh} />
       </Card>
     {/if}
+    </AnimatedHeight>
   </aside>
 
   <div class="page-main">
@@ -315,6 +320,7 @@
         </button>
       {/snippet}
       <Imports kind="track" bind:open={importerOpen} />
+      <AnimatedHeight class="list-body" enabled={!query.trim()}>
       {#if filteredTracks.length}
         <SortList items={filteredTracks} active={current?.id} kind="tracks"
                   sortDisabled={!!query.trim()}>
@@ -359,6 +365,7 @@
                      ? 'Couldn’t load tracks.' : 'Loading tracks…'}
                    retry={data.refresh} />
       {/if}
+      </AnimatedHeight>
     </Card>
   </div>
 

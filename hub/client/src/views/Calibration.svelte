@@ -1,5 +1,6 @@
 <script lang="ts">
   import { ArrowRight, Check, Play, RotateCcw, WandSparkles } from '@lucide/svelte'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import BassTreblePreview from '../components/BassTreblePreview.svelte'
   import CalibrationCurve from '../components/CalibrationCurve.svelte'
   import Card from '../components/Card.svelte'
@@ -246,6 +247,7 @@
 {/snippet}
 
 <section class="page settings-page">
+  <AnimatedHeight class="height-stack">
   {#if draft}
     <Card class="stack" title="Key response">
       <Switch checked={enabled} disabled={busy} onchange={setEnabled}>
@@ -333,6 +335,7 @@
                  retry={data.refresh} />
     </Card>
   {/if}
+  </AnimatedHeight>
   <Modal bind:open title="Auto-calibrate keys" {busy}>
     {#if step === -1}
       {@render averageBoxes(-1)}

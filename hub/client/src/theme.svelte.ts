@@ -55,9 +55,19 @@ export function initTheme() {
   })
 }
 
+let themeTransitionTimer: ReturnType<typeof setTimeout> | undefined
+
 export function setTheme(preference: ThemePreference) {
   initTheme()
   theme.preference = preference
+  if (canUseDOM && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {
+    // Crossfade colors for this manual switch only (never on first load).
+    document.documentElement.classList.add('theme-transition')
+    clearTimeout(themeTransitionTimer)
+    themeTransitionTimer = setTimeout(() => {
+      document.documentElement.classList.remove('theme-transition')
+    }, 350)
+  }
   if (!canUseDOM) return
   try {
     window.localStorage.setItem(STORAGE_KEY, preference)

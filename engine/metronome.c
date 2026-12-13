@@ -113,7 +113,7 @@ void metronome_configure(struct metronome *metronome, unsigned bpm, unsigned bea
                          unsigned sound, float gain)
 {
     bpm = clamp_value(bpm, METRONOME_BPM_MIN, METRONOME_BPM_MAX);
-    beats = clamp_value(beats, 0, 12);
+    beats = clamp_value(beats, METRONOME_BEATS_MIN, METRONOME_BEATS_MAX);
     sound = clamp_value(sound, 1, METRONOME_SOUND_COUNT) - 1;
     if (gain < 0.0f)
         gain = 0.0f;

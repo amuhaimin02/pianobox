@@ -3,6 +3,7 @@
   import { Minus, Play, Plus, Square } from '@lucide/svelte'
   import { beatIndex } from '../beat'
   import { advanceBeat, outputLatency } from '../clock'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
   import NumberStepper from '../components/NumberStepper.svelte'
@@ -42,7 +43,7 @@
     return Math.round(Math.max(0, Math.min(1, ratio)) * sliderSteps)
   })
   const bpmProgress = $derived(100 * bpmSlider / sliderSteps)
-  const beatLimits = $derived(data.data?.limits.beats ?? [0, 12] as [number, number])
+  const beatLimits = $derived(data.data?.limits.beats ?? [0, 16] as [number, number])
   const beatCount = $derived(Math.max(1, beats))
   const running = $derived(Boolean(hub.status?.metronome))
   const available = $derived(Boolean(hub.status?.available))
@@ -279,6 +280,7 @@
 
 <section class="page page-split metronome-page">
   <aside class="page-side">
+    <AnimatedHeight>
     {#if data.data}
       <Card class="metronome-card" aria-label="Metronome controls">
         <VolumeField label="Metronome volume" volumeKey="metronome" />
@@ -330,9 +332,11 @@
                    retry={data.refresh} />
       </Card>
     {/if}
+    </AnimatedHeight>
   </aside>
 
   <div class="page-main">
+    <AnimatedHeight>
     {#if data.data}
       <Card class="click-settings" title="Metronome settings">
         <div class="click-fields">
@@ -349,6 +353,7 @@
         </div>
       </Card>
     {/if}
+    </AnimatedHeight>
   </div>
 </section>
 
@@ -387,22 +392,25 @@
 }
 .beat-strip {
   display: grid; grid-template-columns: repeat(var(--beat-count, 4), minmax(0, 1fr));
-  justify-items: center; align-items: center; gap: 2px;
+  justify-items: center; align-items: center; gap: 8px;
   min-height: 4.55rem; padding: .6rem .8rem;
   border-radius: var(--radius); background: var(--black);
 }
 .beat {
-  width: 8px; height: 28px; border-radius: 2px; background: #aaa399;
-  transform-origin: center;
-  transition: transform .07s ease, background-color .07s ease, box-shadow .07s ease;
+  width: 10px; height: 28px; border-radius: 3px; background: #aaa399;
+  transition: width .02s ease, height .02s ease, background-color .02s ease, box-shadow .02s ease;
 }
-.beat.accent { height: 35px; background: var(--accent-on-black); }
+.beat.accent { height: 36px; background: var(--accent-on-black-muted); }
 .beat.current {
-  transform: scale(1.75, 1.39);
+  width: 14px; height: 36px;
   background: var(--on-black);
   box-shadow: 0 0 0 2px var(--black), 0 0 0 4px var(--on-black);
 }
-.beat.current.accent { transform: scale(1.75, 1.11); background: var(--accent); }
+.beat.current.accent {
+  height: 44px;
+  background: var(--accent-on-black-vivid);
+  box-shadow: 0 0 0 2px var(--black), 0 0 0 4px var(--accent-on-black-vivid);
+}
 .metronome-transport {
   width: 100%; min-height: 3.4rem; margin-top: .15rem;
   font-size: 1.05rem; gap: .55rem;
@@ -417,7 +425,7 @@
   :global(.click-settings) { padding: .9rem; }
     .tempo { gap: .25rem; }
     .tempo-number { font-size: clamp(4.2rem, 22vw, 5.8rem); }
-      .beat-strip { min-height: 3.6rem; }
+      .beat-strip { min-height: 4.55rem; }
 }
 
 @media (prefers-reduced-motion: reduce) {

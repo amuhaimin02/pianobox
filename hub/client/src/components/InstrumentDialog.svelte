@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, untrack } from 'svelte'
   import { Save } from '@lucide/svelte'
+  import AnimatedHeight from './AnimatedHeight.svelte'
   import DialogActions from './DialogActions.svelte'
   import GainSlider from './GainSlider.svelte'
   import Modal from './Modal.svelte'
@@ -200,12 +201,14 @@
                    disabled={suggesting || !archive.data} noun="sample"
                    emptyMessage="No samples match your search."
                    onchange={chooseSample} />
+      <AnimatedHeight>
       {#if archive.loading && !archive.data}
         <p class="muted" role="status">Loading samples…</p>
       {:else if archive.error}
         <p class="error" role="status">{archive.error}</p>
         <button type="button" onclick={() => void archive.refresh()}>Try again</button>
       {/if}
+      </AnimatedHeight>
       <GainSlider label="Pre-gain" bind:value={gain} disabled={suggesting}
                   {suggesting} suggestDisabled={busy || !sampleReady}
                   onsuggest={suggestGain} />

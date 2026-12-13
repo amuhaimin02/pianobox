@@ -2143,7 +2143,7 @@ class HubTest(unittest.TestCase):
         self.assertEqual(data["sounds"][0],
                          {"value": 1, "label": "Metronome Quartz"})
         self.assertEqual(data["limits"]["bpm"], [30, 500])
-        self.assertEqual(data["limits"]["beats"], [0, 12])
+        self.assertEqual(data["limits"]["beats"], [0, 16])
 
     def test_metronome_catalog_matches_engine_samples(self):
         project = Path(__file__).resolve().parents[1]
@@ -2176,7 +2176,7 @@ class HubTest(unittest.TestCase):
         self.assertEqual(json.loads(state.SNAPSHOT.read_text())["metronome"], expected)
 
     def test_metronome_validation_and_status(self):
-        for payload in ({"bpm": 29}, {"bpm": 501}, {"beats": 13}, {"sound": 61},
+        for payload in ({"bpm": 29}, {"bpm": 501}, {"beats": 17}, {"sound": 61},
                         {"sound": 0}, {"sound": True}, {"other": 1}, {"bpm": True}, {}):
             response = self.client.patch("/metronome", json=payload)
             self.assertEqual(response.status_code, 400, payload)
@@ -2334,7 +2334,7 @@ class HubTest(unittest.TestCase):
             values = state.settings(db)
             state.save_settings(db, values | {"pitch": values["pitch"] | {"transpose": 12},
                                               "metronome": values["metronome"] | {"bpm": 500,
-                                                                                  "beats": 12}})
+                                                                                  "beats": 16}})
         with patch.object(control_service, "_cue") as cue:
             control_service.execute(
                 {"code": controls.ACTION_BY_ID["transpose_plus_1"]["code"]})

@@ -203,7 +203,7 @@ recording** stops and drops the take after confirmation.
 
 The metronome runs independently of the selected sound. The logarithmic slider,
 stepper, and tap-tempo button cover 30–500 BPM. Choose from 60 click sounds in a
-searchable **Sound** picker and set 0–12 beats per bar. Zero plays unaccented
+searchable **Sound** picker and set 0–16 beats per bar. Zero plays unaccented
 clicks, one accents every click, and higher values accent the first beat of each
 bar.
 
@@ -357,7 +357,11 @@ turn the screen off.
 - Imports show percentage and transferred size, and support cancellation. The
   worker cleans up staged files on completion, failure, or cancellation.
   Loudness checks and audio downloads also report progress. Lists and cards show
-  loading, empty, and failed-load states. Toasts report transient outcomes. A
+  loading, empty, and failed-load states. Toasts report transient outcomes. Page,
+  panel, dialog, menu, and toast changes fade and rise briefly (about a quarter
+  second for pages) instead of snapping, cards glide to their new height when
+  content replaces a loading, empty, or failed-load state, and list rows glide
+  when reordered; with reduced motion turned on, changes are instant. A
   full-width status strip below the top bar appears only when needed: a slow
   startup, sound switching, audio offline, or a lost connection, with a
   **Devices** link when audio is unavailable. Ready audio shows no strip. Page

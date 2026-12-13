@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte'
   import { Download, Mic, Pencil, Play, Repeat, RepeatOff, RotateCcw, Save, Scissors, Square, X } from '@lucide/svelte'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import ConfirmButton from '../components/ConfirmButton.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
@@ -547,6 +548,7 @@
       {#snippet search()}
         <ListSearch bind:value={query} noun="recording" total={recordings.length} />
       {/snippet}
+      <AnimatedHeight class="list-body" enabled={!query.trim()}>
       {#if filteredRecordings.length}
         <ul class="list">
           {#each filteredRecordings as item (item.id)}
@@ -602,6 +604,7 @@
                      ? 'Couldn’t load recordings.' : 'Loading recordings…'}
                    retry={data.refresh} />
       {/if}
+      </AnimatedHeight>
     </Card>
   </div>
 

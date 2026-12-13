@@ -1,5 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte'
+  import { cubicIn, cubicOut } from 'svelte/easing'
+  import { fade, slide } from 'svelte/transition'
+  import { MOTION, motion } from '../motion.ts'
   import { Download, Upload, X } from '@lucide/svelte'
   import DialogActions from './DialogActions.svelte'
   import FileField from './FileField.svelte'
@@ -142,7 +145,9 @@
 </script>
 
 {#if jobs.data?.jobs.length}
-  <section class="progress-container" aria-label="Active imports">
+  <section class="progress-container" aria-label="Active imports"
+           in:slide={{ duration: motion(220), easing: cubicOut }}
+           out:slide={{ duration: motion(180), easing: cubicIn }}>
     <ul class="imports-list">
       {#each jobs.data.jobs as job (job.id)}
         <li class="import">
@@ -177,7 +182,8 @@
               onclick={() => chooseSource('url')}>From a link</button>
     </div>
     {#if source === 'file'}
-      <div id={filePanelId} class="stack" role="tabpanel" aria-labelledby={fileTabId}>
+      <div id={filePanelId} class="stack" role="tabpanel" aria-labelledby={fileTabId}
+           in:fade={{ duration: motion(MOTION.panel) }}>
         <FileField bind:file
                    label={kind === 'track' ? 'Audio file' : 'Archive file'}
                    accept={kind === 'track' ? trackAccept : archiveAccept}
@@ -189,14 +195,17 @@
         {/if}
         <small>If an upload stops, start it again.</small>
         {#if busy && file}
-          <div class="stack progress-container">
+          <div class="stack progress-container"
+               in:slide={{ duration: motion(220), easing: cubicOut }}
+               out:slide={{ duration: motion(180), easing: cubicIn }}>
             <small>Uploading {transferProgress(uploaded, file.size)}</small>
             <progress max={file.size} value={uploaded} aria-label="Upload progress"></progress>
           </div>
         {/if}
       </div>
     {:else}
-      <div id={urlPanelId} class="stack" role="tabpanel" aria-labelledby={urlTabId}>
+      <div id={urlPanelId} class="stack" role="tabpanel" aria-labelledby={urlTabId}
+           in:fade={{ duration: motion(MOTION.panel) }}>
         <label>{kind === 'track' ? 'Link to the audio file' : 'Link to the sample archive'}<input bind:value={url} type="url" maxlength="2048" required disabled={busy} aria-describedby={urlHelpId}></label>
         <p class="card-note" id={urlHelpId}>Downloads the file directly from this link. Paste a direct file link, not a web page.</p>
       </div>

@@ -5,7 +5,7 @@ import threading
 METRONOME_BPM_MIN = 30
 METRONOME_BPM_MAX = 500
 METRONOME_BEATS_MIN = 0
-METRONOME_BEATS_MAX = 12
+METRONOME_BEATS_MAX = 16
 # The value is the stable sound ID and the last field is the sample file stem;
 # engine/metronome.c mirrors this order. Keep the default first.
 METRONOME_SOUNDS = (

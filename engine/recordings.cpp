@@ -1,5 +1,7 @@
 #include "recordings.hpp"
 
+#include "metronome.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
@@ -668,7 +670,9 @@ bool read_recording(const std::filesystem::path& path, unsigned rate,
             meta->bpm = static_cast<unsigned>(std::clamp(json_object_get_int(bpm), 30, 500));
         auto* beats = member(root.get(), "beats");
         if (beats && json_object_is_type(beats, json_type_int))
-            meta->beats = static_cast<unsigned>(std::clamp(json_object_get_int(beats), 0, 12));
+            meta->beats = static_cast<unsigned>(std::clamp(
+                json_object_get_int(beats),
+                static_cast<int>(METRONOME_BEATS_MIN), static_cast<int>(METRONOME_BEATS_MAX)));
         auto* auto_record = member(root.get(), "auto_record");
         meta->auto_record = auto_record && json_object_get_boolean(auto_record);
         auto* created = member(root.get(), "created");

@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Bluetooth, BluetoothOff, FastForward, LoaderCircle, Pause, Play, Rewind, SkipBack, SkipForward, X } from '@lucide/svelte'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import Card from '../components/Card.svelte'
   import DialogActions from '../components/DialogActions.svelte'
   import Modal from '../components/Modal.svelte'
@@ -167,6 +168,7 @@
         {/if}
       </div>
 
+      <AnimatedHeight>
       {#if player}
         <div class="bt-player">
           <NowPlaying title={player.track.title} emptyText="Nothing playing"
@@ -202,6 +204,7 @@
           </div>
         </div>
       {/if}
+      </AnimatedHeight>
 
       {#if unavailable}
         <p class="bluetooth-unavailable" id="bluetooth-unavailable" role="status">
@@ -214,6 +217,7 @@
 
   <div class="page-main">
     <Card class="list-card" title="Paired devices">
+      <AnimatedHeight class="list-body">
       {#if unavailable}
         <CardState state="empty"
                    message="Paired devices aren’t available right now." />
@@ -241,6 +245,7 @@
                      ? 'Couldn’t load Bluetooth devices.' : 'Loading Bluetooth devices…'}
                    retry={data.refresh} />
       {/if}
+      </AnimatedHeight>
     </Card>
   </div>
 

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
   import SelectField from '../components/SelectField.svelte'
@@ -38,6 +39,7 @@
     <SelectField label="Theme" value={theme.preference} options={themes}
                  onchange={value => setTheme(value as ThemePreference)} />
   </Card>
+  <AnimatedHeight class="height-stack">
   {#if form.draft}
     {@const draft = form.draft}
     <Card as="form" class="stack" title="Home display"
@@ -74,6 +76,7 @@
                  retry={general.refresh} />
     </Card>
   {/if}
+  </AnimatedHeight>
   <Card class="stack" title="Power management">
     <Switch checked={keepScreen.enabled} onchange={value => setKeepScreen(value)}>
       <span class="setting-copy">
@@ -81,6 +84,7 @@
         <small>Keep this device’s screen awake while the Hub is open here. Uses more battery.</small>
       </span>
     </Switch>
+    <AnimatedHeight>
     {#if powerForm.draft}
       {@const draft = powerForm.draft}
       <div class="fields single">
@@ -111,5 +115,6 @@
           ? 'Couldn’t load idle power settings.' : 'Loading idle power settings…'}
       </p>
     {/if}
+    </AnimatedHeight>
   </Card>
 </section>

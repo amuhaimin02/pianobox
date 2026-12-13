@@ -10,6 +10,7 @@
 /* Keep in sync with hub/runtime/metronome.py. */
 enum { METRONOME_SOUND_COUNT = 60, METRONOME_VOICE_COUNT = 16 };
 enum { METRONOME_BPM_MIN = 30, METRONOME_BPM_MAX = 500 };
+enum { METRONOME_BEATS_MIN = 0, METRONOME_BEATS_MAX = 16 };
 
 struct metronome_voice {
     const struct cue_sample *sample;

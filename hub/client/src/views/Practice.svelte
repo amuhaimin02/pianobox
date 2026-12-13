@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import Card from '../components/Card.svelte'
   import TrackingCalendar from '../components/TrackingCalendar.svelte'
   import TrackingHours from '../components/TrackingHours.svelte'
@@ -96,6 +97,7 @@
         <TrackingHours hours={shownHours} label={shownLabel} today={shownToday}
                        loading={dayLoading} summaryLabel={dayDescription}
                        total={shownDay?.seconds} />
+        <AnimatedHeight>
         {#if sessions.length}
           <ul class="tracking-sessions">
             {#each sessions as session (session.started)}
@@ -111,6 +113,7 @@
         {:else if shownDay}
           <p class="tracking-empty">No practice on this day.</p>
         {/if}
+        </AnimatedHeight>
       </Card>
     {/if}
   </aside>

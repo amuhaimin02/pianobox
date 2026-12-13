@@ -22,6 +22,8 @@
   --accent-soft-ink: var(--accent);
   --accent-on-black: #ea5849;
   --accent-on-black-bright: #ff9a8e;
+  --accent-on-black-vivid: #ff786a;
+  --accent-on-black-muted: #ca7d71;
   --green: #67cc91;
   --error: #ff9a8e;
   --error-on-black: #ff9a8e;
@@ -30,6 +32,9 @@
   --weight-bold: 600;
   --radius: 12px;
   --radius-sm: 8px;
+  --motion-fast: 150ms;
+  --motion-panel: 180ms;
+  --ease-settle: cubic-bezier(.215, .61, .355, 1);
   --shell-width: 62rem;
   --shadow-card: 0 1px 2px rgb(0 0 0 / .18), 0 4px 12px rgb(0 0 0 / .08);
   --shadow-appbar: 0 1px 2px rgb(0 0 0 / .28), 0 10px 28px rgb(0 0 0 / .16);
@@ -88,9 +93,11 @@ button {
   min-height: 44px; padding: .55rem .9rem; border: 0;
   border-radius: var(--radius-sm); background: var(--surface-hover); color: var(--ink);
   font-weight: var(--weight-bold); line-height: 1.2; text-decoration: none;
-  transition: background-color .15s ease, color .15s ease;
+  transition: background-color .15s ease, color .15s ease, transform .12s ease;
 }
 button:hover, .button:hover { background: var(--surface-raised); }
+button:active:not(:disabled):not(.switch) { transform: scale(.98); }
+.button-link:active { transform: scale(.98); }
 button:disabled { cursor: default; opacity: .44; }
 button[aria-pressed=true] {
   background: var(--accent-soft); color: var(--accent-soft-ink);
@@ -134,7 +141,8 @@ button.icon-button.danger:hover {
   display: inline-flex; align-items: center; justify-content: center; gap: .35rem;
   min-height: 44px; padding: .55rem .9rem; border-radius: var(--radius-sm);
   background: var(--accent); color: var(--on-accent); font-weight: var(--weight-bold);
-  text-decoration: none; transition: background-color .15s ease, color .15s ease;
+  text-decoration: none;
+  transition: background-color .15s ease, color .15s ease, transform .12s ease;
 }
 .button-link:hover { background: var(--accent-hover); color: var(--on-accent); }
 button.text-link {
@@ -272,32 +280,46 @@ output { color: var(--muted); font-variant-numeric: tabular-nums; }
 
 .list-card { display: grid; gap: .75rem; }
 .list-card:has(> .list > .row),
-.list-card:has(> .stack > .list > .row) {
+.list-card:has(> .stack > .list > .row),
+.list-card:has(> .animated-height > .list-body > .list > .row),
+.list-card:has(> .animated-height > .list-body > .stack > .list > .row) {
   padding-bottom: 0;
 }
 .list-card > .list:has(> .row),
-.list-card > .stack > .list:has(> .row) {
+.list-card > .stack > .list:has(> .row),
+.list-card > .animated-height > .list-body > .list:has(> .row),
+.list-card > .animated-height > .list-body > .stack > .list:has(> .row) {
   margin-inline: calc(-1 * var(--panel-pad));
   overflow: visible;
   border-radius: 0; background: transparent; box-shadow: none;
 }
 .list-card > .list:has(> .row) > .row,
-.list-card > .stack > .list:has(> .row) > .row {
+.list-card > .stack > .list:has(> .row) > .row,
+.list-card > .animated-height > .list-body > .list:has(> .row) > .row,
+.list-card > .animated-height > .list-body > .stack > .list:has(> .row) > .row {
   position: relative;
   padding-inline: var(--panel-pad);
 }
 .list-card > .list:has(> .row) > .row:last-child,
-.list-card > .stack > .list:has(> .row) > .row:last-child {
+.list-card > .stack > .list:has(> .row) > .row:last-child,
+.list-card > .animated-height > .list-body > .list:has(> .row) > .row:last-child,
+.list-card > .animated-height > .list-body > .stack > .list:has(> .row) > .row:last-child {
   border-bottom-left-radius: var(--radius);
   border-bottom-right-radius: var(--radius);
 }
 .list-card > .list:has(> .row) > .row + .row,
-.list-card > .stack > .list:has(> .row) > .row + .row { border-top: 0; }
+.list-card > .stack > .list:has(> .row) > .row + .row,
+.list-card > .animated-height > .list-body > .list:has(> .row) > .row + .row,
+.list-card > .animated-height > .list-body > .stack > .list:has(> .row) > .row + .row { border-top: 0; }
 .list-card > .list:has(> .row) > .row + .row::before,
-.list-card > .stack > .list:has(> .row) > .row + .row::before {
+.list-card > .stack > .list:has(> .row) > .row + .row::before,
+.list-card > .animated-height > .list-body > .list:has(> .row) > .row + .row::before,
+.list-card > .animated-height > .list-body > .stack > .list:has(> .row) > .row + .row::before {
   content: ""; position: absolute; inset: 0 var(--panel-pad) auto;
   border-top: 1px solid var(--line); pointer-events: none;
 }
+/* AnimatedHeight inner box when it stacks whole cards (matches .page gap). */
+.height-stack { display: grid; gap: 1.2rem; min-width: 0; }
 
 .range-field { display: grid; gap: .1rem; min-width: 0; }
 .range-field.disabled { opacity: .55; }
@@ -444,6 +466,17 @@ form label small { line-height: 1.35; }
   min-width: 0; min-height: 2.75rem; padding: .35rem .6rem;
   border-radius: var(--radius-sm); background: transparent; color: var(--muted);
   font-weight: var(--weight-bold); text-align: center;
+  transition: background-color var(--motion-panel) ease, color var(--motion-panel) ease;
 }
 .dialog-tabs button:hover { background: var(--surface-hover); color: var(--ink); }
 .dialog-tabs button[aria-selected=true] { background: var(--accent-soft); color: var(--accent-soft-ink); }
+
+/* Brief crossfade when the user switches theme (class added by theme.svelte.ts). */
+html.theme-transition *, html.theme-transition *::before, html.theme-transition *::after {
+  transition:
+    background-color .3s ease, color .3s ease, border-color .3s ease,
+    box-shadow .3s ease, fill .3s ease, stroke .3s ease !important;
+}
+
+.picker-trigger > svg.picker-chevron { transition: transform var(--motion-panel) ease; }
+.picker-trigger > svg.picker-chevron.open { transform: rotate(180deg); }

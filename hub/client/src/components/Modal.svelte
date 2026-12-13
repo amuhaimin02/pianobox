@@ -22,11 +22,23 @@
   const descriptionId = titleId + '-description'
   let dialog: HTMLDialogElement | undefined = $state()
   let trigger: HTMLElement | undefined
+  let closing = $state(false)
+  let closeTimer: ReturnType<typeof setTimeout> | undefined
+
+  function reducedMotion() {
+    return window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  }
 
   $effect(() => {
     const value = open
     const element = dialog
     if (!element) return
+    if (value && closing) {
+      // Reopened during the exit animation: cancel the pending close.
+      clearTimeout(closeTimer)
+      closeTimer = undefined
+      closing = false
+    }
     if (value && !element.open) {
       trigger = document.activeElement instanceof HTMLElement ? document.activeElement : undefined
       element.showModal()
@@ -36,8 +48,19 @@
         const target = element.querySelector<HTMLElement>(selector)
         if (target && !target.hasAttribute('disabled')) target.focus()
       })
-    } else if (!value && element.open) {
-      element.close()
+    } else if (!value && element.open && !closing) {
+      if (reducedMotion()) {
+        element.close()
+      } else {
+        // Native dialogs close instantly; hold the element open for the
+        // exit animation, then close it (closed() restores focus).
+        closing = true
+        closeTimer = setTimeout(() => {
+          closeTimer = undefined
+          closing = false
+          element.close()
+        }, 140)
+      }
     }
   })
 
@@ -58,11 +81,12 @@
   }
 
   onDestroy(() => {
+    clearTimeout(closeTimer)
     if (dialog?.open) dialog.close()
   })
 </script>
 
-<dialog bind:this={dialog} class="dialog-modal" role={alert ? 'alertdialog' : 'dialog'}
+<dialog bind:this={dialog} class="dialog-modal" class:closing role={alert ? 'alertdialog' : 'dialog'}
         aria-modal="true" aria-labelledby={titleId}
         aria-describedby={description ? descriptionId : undefined}
         oncancel={cancel} onclose={closed} onclick={backdrop}>
@@ -92,11 +116,20 @@
   display: flex; flex-direction: column;
   animation: dialog-in .16s ease-out;
 }
+.dialog-modal.closing { animation: dialog-out .14s ease-in forwards; }
 .dialog-modal::backdrop { background: var(--scrim); }
+.dialog-modal[open]::backdrop { animation: backdrop-in .16s ease-out; }
+.dialog-modal.closing::backdrop { animation: backdrop-out .14s ease-in forwards; }
 @keyframes dialog-in {
   from { opacity: 0; transform: translateY(6px) scale(.99); }
   to { opacity: 1; transform: none; }
 }
+@keyframes dialog-out {
+  from { opacity: 1; transform: none; }
+  to { opacity: 0; transform: translateY(4px) scale(.99); }
+}
+@keyframes backdrop-in { from { opacity: 0; } to { opacity: 1; } }
+@keyframes backdrop-out { from { opacity: 1; } to { opacity: 0; } }
 .dialog-content {
   display: grid; flex: 1 1 auto; gap: 1rem; min-height: 0; padding: 1.15rem;
   grid-template-columns: minmax(0, 1fr);

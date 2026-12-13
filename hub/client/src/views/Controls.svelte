@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, ChevronDown, Pencil, Plus, Trash, X } from '@lucide/svelte'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
   import DialogActions from '../components/DialogActions.svelte'
@@ -134,6 +135,7 @@
 </script>
 
 <section class="page settings-page">
+  <AnimatedHeight class="height-stack">
   {#if form.draft && data.data}
     {@const draft = form.draft}
     <form class="stack" onsubmit={(event) => event.preventDefault()} onchange={() => form.apply()}>
@@ -190,6 +192,7 @@
                  retry={data.refresh} />
     </Card>
   {/if}
+  </AnimatedHeight>
   <Modal bind:open title={rowName} {description} busy={form.busy}>
     {#if target !== 'hotkey'}
       <div class="field">

@@ -1,6 +1,9 @@
 <script lang="ts" generics="T extends { id: number | string; name: string }">
   import { onDestroy, tick, untrack } from 'svelte'
+  import { flip } from 'svelte/animate'
   import type { Snippet } from 'svelte'
+  import { MOTION, motionDuration } from '../motion.ts'
+  import { prefersReducedMotion } from 'svelte/motion'
   import { invalidate, problem, write } from '../state.svelte.ts'
 
   interface Props {
@@ -48,28 +51,13 @@
   }
 
   async function reorder(from: number, to: number) {
-    const element = list
-    if (!element) return
-    const rows = Array.from(element.children) as HTMLElement[]
-    for (const row of rows) row.getAnimations().forEach(animation => animation.cancel())
-    const before = new Map<HTMLElement, number>()
-    for (const row of rows) before.set(row, row.getBoundingClientRect().top)
+    // Row movement itself is animated by animate:flip on the <li> below,
+    // which also covers rows entering/leaving after imports and refetches.
     const next = order.slice()
     const [entry] = next.splice(from, 1)
     next.splice(to, 0, entry)
     order = next
     await tick()
-    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) return
-    for (const row of Array.from(element.children) as HTMLElement[]) {
-      const previous = before.get(row)
-      if (previous === undefined) continue
-      const delta = previous - row.getBoundingClientRect().top
-      if (!delta) continue
-      row.animate([
-        { transform: `translateY(${delta}px)` },
-        { transform: 'translateY(0)' },
-      ], { duration: 160, easing: 'cubic-bezier(.2, .7, .3, 1)' })
-    }
   }
 
   function start(event: PointerEvent, id: T['id']) {
@@ -199,6 +187,8 @@
     <!-- svelte-ignore a11y_click_events_have_key_events -->
     <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
     <li class="row" class:dragging={dragging === entry.id} class:selectable={selectable}
+        animate:flip={{ duration: order.length <= 50
+          ? motionDuration(MOTION.list, prefersReducedMotion.current) : 0 }}
         aria-current={active === entry.id ? true : undefined}
         onclick={(event) => select(event, entry)}>
       {#if sortable !== false}

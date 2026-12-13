@@ -54,6 +54,7 @@
 .settings-row {
   display: flex; align-items: center; gap: .85rem; min-height: 4.25rem;
   padding: .7rem var(--settings-pad); color: var(--ink); text-decoration: none;
+  transition: background-color var(--motion-panel) ease;
 }
 .settings-row:hover { background: var(--card-hover); }
 .settings-row:focus-visible { outline-offset: -3px; }

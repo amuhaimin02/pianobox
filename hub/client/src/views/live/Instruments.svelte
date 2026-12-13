@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Plus } from '@lucide/svelte'
+  import AnimatedHeight from '../../components/AnimatedHeight.svelte'
   import CardState from '../../components/CardState.svelte'
   import Imports from '../../components/Imports.svelte'
   import InstrumentDialog from '../../components/InstrumentDialog.svelte'
@@ -52,6 +53,7 @@
     </button>
   {/snippet}
   <Imports kind="library" />
+  <AnimatedHeight class="list-body" enabled={!query.trim()}>
   {#if filteredInstruments.length}
     <SoundList items={filteredInstruments} kind="instrument"
                savedSelection={summary.data?.selection} removeDisabled={id => usedBy(id) > 0}
@@ -79,6 +81,7 @@
                  ? 'Couldn’t load instruments.' : 'Loading instruments…'}
                retry={data.refresh} />
   {/if}
+  </AnimatedHeight>
   <InstrumentDialog bind:open={dialogOpen}
                     libraries={libraries.data?.libraries ?? []}
                     instruments={data.data?.instruments ?? []}

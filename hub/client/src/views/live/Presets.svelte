@@ -1,5 +1,6 @@
 <script lang="ts">
   import { Check, Plus } from '@lucide/svelte'
+  import AnimatedHeight from '../../components/AnimatedHeight.svelte'
   import CardState from '../../components/CardState.svelte'
   import DialogActions from '../../components/DialogActions.svelte'
   import ListSearch from '../../components/ListSearch.svelte'
@@ -49,6 +50,7 @@
       Add preset
     </button>
   {/snippet}
+  <AnimatedHeight class="list-body" enabled={!query.trim()}>
   {#if filteredPresets.length}
     <SoundList items={filteredPresets} kind="preset"
                savedSelection={summary.data?.selection} editDisabled={!instruments.data}
@@ -78,6 +80,7 @@
                  ? 'Couldn’t load presets.' : 'Loading presets…'}
                retry={data.refresh} />
   {/if}
+  </AnimatedHeight>
   <PresetDialog bind:open={dialogOpen}
                 instruments={instruments.data?.instruments ?? []}
                 preset={editingItem} />

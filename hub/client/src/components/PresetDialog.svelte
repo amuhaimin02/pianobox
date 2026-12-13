@@ -135,5 +135,12 @@
 
 <style>
 .preset-tabs { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-.preset-slot:not([hidden]) { display: grid; gap: .7rem; min-width: 0; }
+.preset-slot:not([hidden]) {
+  display: grid; gap: .7rem; min-width: 0;
+  animation: preset-slot-in var(--motion-panel) var(--ease-settle);
+}
+@keyframes preset-slot-in {
+  from { opacity: 0; transform: translateY(4px); }
+  to { opacity: 1; transform: none; }
+}
 </style>

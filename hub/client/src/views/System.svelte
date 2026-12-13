@@ -1,5 +1,6 @@
 <script lang="ts">
   import { LoaderCircle, LogOut, Power, PowerOff, RotateCcw } from '@lucide/svelte'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
   import DialogActions from '../components/DialogActions.svelte'
@@ -85,6 +86,7 @@
 
 <section class="page settings-page">
   <Card class="stack" title="System information">
+    <AnimatedHeight>
     {#if data.data}
       <dl class="system-info">
         <div>
@@ -130,6 +132,7 @@
                    ? 'Couldn’t load system information.' : 'Loading system information…'}
                  retry={data.refresh} />
     {/if}
+    </AnimatedHeight>
   </Card>
 
   <Card class="stack" title="Power">

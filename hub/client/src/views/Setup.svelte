@@ -1,8 +1,12 @@
 <script lang="ts">
   import { tick } from 'svelte'
+  import { cubicOut } from 'svelte/easing'
+  import { fade, fly } from 'svelte/transition'
+  import { MOTION, motion } from '../motion.ts'
   import {
     ArrowLeft, Check, ChevronRight, Disc3, KeyboardMusic, Plus, Volume2,
   } from '@lucide/svelte'
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import AudioMidiFields from '../components/AudioMidiFields.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
@@ -141,8 +145,11 @@
 <section class="page setup-page">
   <div class="setup-step" bind:this={heading} tabindex="-1" role="group" aria-label={steps[step]}>
     <Card class="stack" title={'Step ' + (step + 1) + ' of ' + steps.length}>
-      <p class="setup-title">{steps[step]}</p>
+      <p class="setup-title">{#key step}<span in:fade={{ duration: motion(MOTION.panel) }}>{steps[step]}</span>{/key}</p>
 
+      <AnimatedHeight>
+      {#key step}
+      <div class="setup-body" in:fly={{ y: 6, duration: motion(MOTION.panel), easing: cubicOut }}>
       {#if step === 0}
         <ul class="setup-checklist">
           <li>
@@ -289,6 +296,9 @@
           <li>Bookmark this address to open the Hub from another device on your network.</li>
         </ul>
       {/if}
+      </div>
+      {/key}
+      </AnimatedHeight>
 
       <DialogActions>
         {#snippet extra()}
@@ -339,6 +349,7 @@
 <style>
 .setup-page { width: 100%; max-width: 46rem; margin-inline: auto; }
 .setup-step { display: grid; gap: .55rem; min-width: 0; }
+.setup-body { display: grid; gap: .85rem; min-width: 0; }
 .setup-step:focus { outline: none; }
 .setup-title {
   color: var(--ink); font-size: clamp(1.55rem, 4vw, 2.1rem); font-weight: var(--weight-bold);

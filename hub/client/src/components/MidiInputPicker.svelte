@@ -1,6 +1,7 @@
 <script lang="ts">
   import { untrack } from 'svelte'
   import { Check } from '@lucide/svelte'
+  import AnimatedHeight from './AnimatedHeight.svelte'
   import Modal from './Modal.svelte'
   import { noteName, pianoKeys } from '../format'
   import { createMidiNotes } from '../midi.svelte.ts'
@@ -68,6 +69,7 @@
 {/snippet}
 
 <Modal bind:open {title} description={'Choose from the list or press ' + inputLabel + '.'}>
+  <AnimatedHeight>
   {#if !midiInput || midi.error || midi.listening || message}
     <div class="input-status">
       <p class:muted={!midi.error} class:error={midi.error} role="status">
@@ -82,6 +84,7 @@
       {#if message}<p role="status">{message}</p>{/if}
     </div>
   {/if}
+  </AnimatedHeight>
   {#if pedals.length}
     <section class="stack input-group">
       <p class="overline">Pedals</p>

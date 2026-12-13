@@ -42,6 +42,7 @@
   display: grid; place-items: center; min-height: 2.75rem; padding: .35rem .5rem;
   border-radius: var(--radius-sm); color: var(--muted); font-size: .95rem; font-weight: var(--weight-bold);
   text-align: center; text-decoration: none;
+  transition: background-color var(--motion-panel) ease, color var(--motion-panel) ease;
 }
 .tab:hover { background: var(--surface-hover); color: var(--ink); }
 .tab.active { background: var(--accent-soft); color: var(--accent-soft-ink); }

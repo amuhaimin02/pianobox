@@ -58,7 +58,7 @@
     <span id={valueId} class="picker-value" class:placeholder={!selected}>
       {selected?.label ?? placeholder}
     </span>
-    <ChevronDown aria-hidden="true" />
+    <ChevronDown class={'picker-chevron' + (open ? ' open' : '')} aria-hidden="true" />
   </button>
 </div>
 <Modal bind:open title={title ?? label} {description}>

@@ -2,7 +2,8 @@
   import { tick } from 'svelte'
   import { cubicIn, cubicOut } from 'svelte/easing'
   import { prefersReducedMotion } from 'svelte/motion'
-  import { slide } from 'svelte/transition'
+  import { fade, fly, slide } from 'svelte/transition'
+  import { MOTION, motion } from './motion.ts'
   import { ChevronLeft, LoaderCircle, TriangleExclamationPoint, Volume2 } from '@lucide/svelte'
   import DialogActions from './components/DialogActions.svelte'
   import Modal from './components/Modal.svelte'
@@ -80,7 +81,15 @@
     const element = notices
     if (!element) return
     if (value && !element.matches(':popover-open')) element.showPopover()
-    else if (!value && element.matches(':popover-open')) element.hidePopover()
+    else if (!value && element.matches(':popover-open')) {
+      // Hold the popover open for the toast's fade-out unless reduced motion.
+      const delay = motion(MOTION.toastOut)
+      if (!delay) element.hidePopover()
+      else {
+        const timer = setTimeout(() => element.hidePopover(), delay)
+        return () => clearTimeout(timer)
+      }
+    }
   })
 
   let previousPath = router.path
@@ -127,14 +136,16 @@
     <div class="bar-lead">
       {#if back}
         <a href={back.to} use:link class="bar-back" aria-label={'Back to ' + back.label}
-           title={'Back to ' + back.label}>
+           title={'Back to ' + back.label}
+           in:fade={{ duration: motion(MOTION.panel) }}>
           <ChevronLeft aria-hidden="true" />
         </a>
       {/if}
       {#if home}
         <a href="/" use:link class="brand" aria-label="PianoBox home">PianoBox</a>
       {:else}
-        <h1 class="bar-title">{router.heading}</h1>
+        <h1 class="bar-title">{#key router.heading}<span class="bar-title-text"
+            in:fade={{ duration: motion(MOTION.panel) }}>{router.heading}</span>{/key}</h1>
       {/if}
     </div>
     <button type="button" class="bar-action bar-action-icon" aria-label="Volume"
@@ -169,9 +180,14 @@
   {/if}
   {#if router.view}
     {@const View = router.view}
-    <View />
+    {#key router.navKey}
+      <div class="page-enter"
+           in:fly={{ y: router.navKey ? 8 : 0, duration: router.navKey ? motion(MOTION.page) : 0, easing: cubicOut }}>
+        <View />
+      </div>
+    {/key}
   {:else if router.loading}
-    <p class="loading" role="status">
+    <p class="loading" role="status" in:fade={{ duration: motion(MOTION.panel) }}>
       <LoaderCircle class="spinner" aria-hidden="true" />
       Loading…
     </p>
@@ -182,7 +198,9 @@
   <div class="volume-panel">
     <VolumeField label="Master volume" volumeKey="master" />
     {#if showSources}
-      <div class="volume-sources">
+      <div class="volume-sources"
+           in:slide={{ duration: motion(220), easing: cubicOut }}
+           out:slide={{ duration: motion(180), easing: cubicIn }}>
         <p class="overline">Active sources</p>
         <div class="volume-fields">
           {#if showLive}<VolumeField label="Live play volume" volumeKey="live_instrument" />{/if}
@@ -204,7 +222,11 @@
 </Modal>
 <div bind:this={notices} class="notices" popover="manual" aria-live="polite" aria-atomic="true">
   {#if hub.notice}
-    <p class="toast" class:error={hub.notice.error}>{hub.notice.text}</p>
+    {#key hub.notice.seq}
+      <p class="toast" class:error={hub.notice.error}
+         in:fly={{ y: -6, duration: motion(MOTION.toastIn), easing: cubicOut }}
+         out:fade={{ duration: motion(MOTION.toastOut), easing: cubicIn }}>{hub.notice.text}</p>
+    {/key}
   {/if}
 </div>
 
@@ -244,6 +266,8 @@
   color: var(--ink); font-size: 1.53rem; font-weight: var(--weight-bold);
   letter-spacing: normal; line-height: 1.2;
 }
+.bar-title-text { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.page-enter { min-width: 0; }
 .brand:focus-visible, .bar-back:focus-visible, .bar-action:focus-visible {
   outline-color: var(--ink);
 }

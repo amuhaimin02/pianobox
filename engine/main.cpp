@@ -100,7 +100,9 @@ RecordingMeta recording_meta(json_object* config, unsigned rate) {
     meta.bpm = static_cast<unsigned>(std::clamp(
         int_member(metronome, "bpm", 120),
         static_cast<int>(METRONOME_BPM_MIN), static_cast<int>(METRONOME_BPM_MAX)));
-    meta.beats = static_cast<unsigned>(std::clamp(int_member(metronome, "beats", 4), 0, 12));
+    meta.beats = static_cast<unsigned>(std::clamp(
+        int_member(metronome, "beats", 4),
+        static_cast<int>(METRONOME_BEATS_MIN), static_cast<int>(METRONOME_BEATS_MAX)));
     auto* selection = member(config, "selection");
     meta.selection_kind = kind_name(parse_kind(selection ? member(selection, "kind") : nullptr));
     meta.selection_id = selection ? int_member(selection, "id") : 0;
@@ -338,8 +340,9 @@ private:
         settings.metronome_bpm = static_cast<unsigned>(std::clamp(
             int_member(metronome, "bpm", 120),
             static_cast<int>(METRONOME_BPM_MIN), static_cast<int>(METRONOME_BPM_MAX)));
-        settings.metronome_beats = static_cast<unsigned>(
-            std::clamp(int_member(metronome, "beats", 4), 0, 12));
+        settings.metronome_beats = static_cast<unsigned>(std::clamp(
+            int_member(metronome, "beats", 4),
+            static_cast<int>(METRONOME_BEATS_MIN), static_cast<int>(METRONOME_BEATS_MAX)));
         settings.metronome_sound = static_cast<unsigned>(std::clamp(
             int_member(metronome, "sound", 1), 1, static_cast<int>(METRONOME_SOUND_COUNT)));
         auto* track_settings = member(config_.get(), "tracks");

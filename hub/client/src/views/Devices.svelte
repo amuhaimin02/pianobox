@@ -1,4 +1,5 @@
 <script lang="ts">
+  import AnimatedHeight from '../components/AnimatedHeight.svelte'
   import AudioMidiFields from '../components/AudioMidiFields.svelte'
   import Card from '../components/Card.svelte'
   import CardState from '../components/CardState.svelte'
@@ -49,6 +50,7 @@
 </script>
 
 <section class="page settings-page">
+  <AnimatedHeight>
   {#if deviceForm.draft}
     {@const draft = deviceForm.draft}
     <Card as="form" class="stack" title="Audio and MIDI"
@@ -66,7 +68,9 @@
                  retry={deviceData.refresh} />
     </Card>
   {/if}
+  </AnimatedHeight>
 
+  <AnimatedHeight>
   {#if performanceData.data && performanceForm.draft}
     {@const draft = performanceForm.draft}
     <Card as="form" class="stack" title="Audio performance"
@@ -118,4 +122,5 @@
                  retry={performanceData.refresh} />
     </Card>
   {/if}
+  </AnimatedHeight>
 </section>

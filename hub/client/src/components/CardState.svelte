@@ -1,6 +1,8 @@
 <script lang="ts">
   import type { Snippet } from 'svelte'
+  import { fade } from 'svelte/transition'
   import { LoaderCircle, RotateCcw, TriangleExclamationPoint } from '@lucide/svelte'
+  import { MOTION, motion } from '../motion.ts'
 
   interface Props {
     state: 'loading' | 'error' | 'empty'
@@ -13,7 +15,8 @@
   let { state, message, retry, retryLabel = 'Try again', children }: Props = $props()
 </script>
 
-<div class="card-state {state}" aria-busy={state === 'loading' ? 'true' : undefined}>
+<div class="card-state {state}" aria-busy={state === 'loading' ? 'true' : undefined}
+     in:fade={{ duration: motion(MOTION.panel) }}>
   {#if state === 'loading'}
     <LoaderCircle class="card-state-icon spinner" aria-hidden="true" />
   {:else if state === 'error'}
